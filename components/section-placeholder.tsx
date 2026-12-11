@@ -10,7 +10,7 @@ export function SectionPlaceholder({ item }: SectionPlaceholderProps) {
 
   return (
     <div className="flex h-full flex-col gap-6">
-      <PageHeader title={item.label} description={item.description} />
+      <PageHeader title={item.label} />
 
       <div className="flex flex-1 items-center justify-center rounded-2xl border border-dashed border-border bg-surface/60 p-10">
         <div className="flex max-w-sm flex-col items-center gap-3 text-center">

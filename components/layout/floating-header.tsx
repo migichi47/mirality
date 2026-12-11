@@ -1,20 +1,19 @@
 "use client";
 
 import { AuthButtons } from "@/components/auth-buttons";
+import { MiralityLogo } from "@/components/mirality-logo";
 import { RobotConnectionStatus } from "@/components/robot-connection-status";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Menu } from "lucide-react";
 import Link from "next/link";
-import type { ReactNode } from "react";
 
 type FloatingHeaderProps = {
-  logo: ReactNode;
   onOpenMenu: () => void;
 };
 
-export function FloatingHeader({ logo, onOpenMenu }: FloatingHeaderProps) {
+export function FloatingHeader({ onOpenMenu }: FloatingHeaderProps) {
   return (
-    <header className="flex h-16 shrink-0 items-center justify-between gap-3 rounded-2xl border border-border bg-surface px-4 shadow-sm sm:px-5">
+    <header className="dark flex h-16 shrink-0 items-center justify-between gap-3 rounded-2xl border border-border bg-surface px-4 shadow-sm sm:px-5">
       <div className="flex min-w-0 items-center gap-2">
         <button
           type="button"
@@ -29,7 +28,7 @@ export function FloatingHeader({ logo, onOpenMenu }: FloatingHeaderProps) {
           aria-label="Mirality dashboard"
           className="inline-flex items-center"
         >
-          {logo}
+          <MiralityLogo />
         </Link>
       </div>
 

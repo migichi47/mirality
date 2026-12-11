@@ -35,10 +35,7 @@ const PLACEHOLDER_SECTIONS = [
 export default function DashboardPage() {
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title="Dashboard"
-        description="Welcome to Mirality — your central environment for managing, monitoring, and interacting with robotic systems."
-      />
+      <PageHeader title="Dashboard" />
 
       <section className="rounded-2xl border border-border bg-surface p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">

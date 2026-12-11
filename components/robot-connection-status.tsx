@@ -39,7 +39,8 @@ export function RobotConnectionStatus({
 
   return (
     <div
-      className={`inline-flex items-center gap-2 rounded-full border border-border bg-surface-2 px-3 py-1.5 ${className ?? ""}`}
+      className={`inline-flex items-center gap-2 rounded-full border border-border bg-surface-2
+        px-3 py-1.5 ${className ?? ""}`}
       role="status"
       aria-label={`Robot status: ${config.label}`}
     >
@@ -48,7 +49,7 @@ export function RobotConnectionStatus({
         className={`size-2 rounded-full ${config.dotClass}`}
         aria-hidden="true"
       />
-      <span className={`text-xs font-medium ${config.textClass}`}>
+      <span className={`text-xs font-medium hidden sm:inline ${config.textClass}`}>
         {config.label}
       </span>
     </div>

@@ -2,17 +2,13 @@
 
 import { FloatingHeader } from "@/components/layout/floating-header";
 import { FloatingSidebar } from "@/components/layout/floating-sidebar";
+import { MiralityLogo } from "@/components/mirality-logo";
 import { SidebarNavigation } from "@/components/sidebar-navigation";
 import { X } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 
-type DashboardLayoutProps = {
-  logo: ReactNode;
-  children: ReactNode;
-};
-
-export function DashboardLayout({ logo, children }: DashboardLayoutProps) {
+export function DashboardLayout({ children }: { children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const pathname = usePathname();
   const [lastPathname, setLastPathname] = useState(pathname);
@@ -53,12 +49,12 @@ export function DashboardLayout({ logo, children }: DashboardLayoutProps) {
           }`}
         />
         <div
-          className={`absolute inset-y-3 left-3 flex w-70 flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-xl transition-transform duration-300 ease-out ${
+          className={`dark absolute inset-y-3 left-3 flex w-70 flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-xl transition-transform duration-300 ease-out ${
             menuOpen ? "translate-x-0" : "-translate-x-[calc(100%+1rem)]"
           }`}
         >
-          <div className="flex items-center justify-between border-b border-border px-5 py-4">
-            {logo}
+          <div className="dark flex items-center justify-between border-b border-border bg-surface px-5 py-4">
+            <MiralityLogo />
             <button
               type="button"
               onClick={() => setMenuOpen(false)}
@@ -73,7 +69,7 @@ export function DashboardLayout({ logo, children }: DashboardLayoutProps) {
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col gap-4">
-        <FloatingHeader logo={logo} onOpenMenu={() => setMenuOpen(true)} />
+        <FloatingHeader onOpenMenu={() => setMenuOpen(true)} />
         <main className="min-h-0 flex-1 overflow-y-auto rounded-2xl">
           <div className="mx-auto h-full max-w-6xl p-4 sm:p-6">{children}</div>
         </main>

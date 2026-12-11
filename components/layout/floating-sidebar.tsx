@@ -2,7 +2,7 @@ import { SidebarNavigation } from "@/components/sidebar-navigation";
 
 export function FloatingSidebar() {
   return (
-    <aside className="hidden w-62 shrink-0 flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-sm lg:flex">
+    <aside className="dark hidden w-62 shrink-0 flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-sm lg:flex">
       <div className="border-b border-border px-5 py-4">
         <p className="font-mono text-[11px] font-medium uppercase tracking-[0.2em] text-muted">
           Navigation
