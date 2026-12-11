@@ -1,26 +1,107 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  /* Mirality brand — teal scale */
+  --teal-1: #44dbd3;
+  --teal-2: #1ccbc2;
+  --teal-3: #0fbab1;
+  --teal-hover: #52f1e9;
+  --teal-active: #7ff8f2;
+  --accent: #38cfc7;
+  --gold: #ffd700;
+
+  /* Light theme surfaces */
+  --background: #eef2f4;
+  --surface: #ffffff;
+  --surface-2: #f3f7f8;
+  --border: #dde5e8;
+  --foreground: #0e1b1d;
+  --muted: #5c7076;
+  --primary: #0fbab1;
+  --primary-foreground: #ffffff;
+
+  /* Scrollbar */
+  --scroll-teal-1: #44dbd3;
+  --scroll-teal-2: #1ccbc2;
+  --scroll-teal-3: #0fbab1;
+  --scroll-teal-hover: #52f1e9;
+  --scroll-teal-active: #7ff8f2;
+  --scroll-track: hsla(0, 0%, 0%, 0.06);
+  --scroll-track-edge: hsla(0, 0%, 0%, 0.1);
+  --scroll-track-top: hsla(0, 0%, 0%, 0.08);
+  --scroll-track-bot: hsla(0, 0%, 0%, 0.04);
+  --scroll-shadow: rgba(0, 0, 0, 0.22);
+  --scroll-glow: rgba(56, 207, 199, 0.35);
+}
+
+.dark {
+  /* Dark theme surfaces */
+  --background: #080d10;
+  --surface: #10171c;
+  --surface-2: #172127;
+  --border: #1f2c33;
+  --foreground: #e6f1f2;
+  --muted: #87a0a6;
+  --primary: #38cfc7;
+  --primary-foreground: #04211f;
+
+  --scroll-track: hsla(0, 0%, 100%, 0.14);
+  --scroll-track-edge: hsla(0, 0%, 100%, 0.22);
+  --scroll-track-top: hsla(0, 0%, 100%, 0.18);
+  --scroll-track-bot: hsla(0, 0%, 100%, 0.1);
 }
 
 @theme inline {
   --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-border: var(--border);
   --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent);
+  --color-gold: var(--gold);
+  --color-teal-1: var(--teal-1);
+  --color-teal-2: var(--teal-2);
+  --color-teal-3: var(--teal-3);
+  --color-teal-hover: var(--teal-hover);
+  --color-teal-active: var(--teal-active);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+}
+
+/* Mirality teal scrollbar */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-teal-2) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--scroll-teal-3);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-teal-1);
+}
+
+*::-webkit-scrollbar-thumb:active {
+  background: var(--scroll-teal-hover);
 }
