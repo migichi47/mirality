@@ -3,24 +3,28 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  /* Mirality brand — teal scale */
+  /* Mirality brand — primary palette */
+  --accent: #38cfc7; /* Mirality Accent — CTAs, highlights, interactive */
+  --ink: #003c3e; /* Teal Ink — brand headings, outlines */
+  --depth: #041f22; /* Depth — core dark background */
+  --gold: #ffd700;
+
+  /* Teal scale — interactive states */
   --teal-1: #44dbd3;
   --teal-2: #1ccbc2;
   --teal-3: #0fbab1;
   --teal-hover: #52f1e9;
   --teal-active: #7ff8f2;
-  --accent: #38cfc7;
-  --gold: #ffd700;
 
   /* Light theme surfaces */
   --background: #eef2f4;
   --surface: #ffffff;
   --surface-2: #f3f7f8;
-  --border: #dde5e8;
-  --foreground: #0e1b1d;
+  --border: #d4e2e3;
+  --foreground: #003c3e;
   --muted: #5c7076;
-  --primary: #0fbab1;
-  --primary-foreground: #ffffff;
+  --primary: #38cfc7;
+  --primary-foreground: #003c3e;
 
   /* Scrollbar */
   --scroll-teal-1: #44dbd3;
@@ -37,15 +41,15 @@
 }
 
 .dark {
-  /* Dark theme surfaces */
-  --background: #080d10;
-  --surface: #10171c;
-  --surface-2: #172127;
-  --border: #1f2c33;
+  /* Dark theme surfaces — built on Depth + Teal Ink */
+  --background: #041f22;
+  --surface: #0a2e31;
+  --surface-2: #113c3f;
+  --border: #003c3e;
   --foreground: #e6f1f2;
   --muted: #87a0a6;
   --primary: #38cfc7;
-  --primary-foreground: #04211f;
+  --primary-foreground: #003c3e;
 
   --scroll-track: hsla(0, 0%, 100%, 0.14);
   --scroll-track-edge: hsla(0, 0%, 100%, 0.22);
@@ -63,6 +67,8 @@
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-accent: var(--accent);
+  --color-ink: var(--ink);
+  --color-depth: var(--depth);
   --color-gold: var(--gold);
   --color-teal-1: var(--teal-1);
   --color-teal-2: var(--teal-2);
