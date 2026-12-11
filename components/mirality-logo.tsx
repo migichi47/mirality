@@ -42,13 +42,14 @@ export function MiralityLogo({ className }: MiralityLogoProps) {
   }
 
   return (
-    <span className={`inline-flex items-center ${className ?? ""}`}>
+    <span className={`inline-flex items-center justify-center object-cover w-25 overflow-hidden
+      ${className ?? ""}`}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         ref={imgRef}
         src={src}
-        alt="Mirality"
-        className="w-40"
+        alt="Mirality logo"
+        className="min-w-40 w-40"
         onError={() => setIndex((i) => i + 1)}
       />
     </span>

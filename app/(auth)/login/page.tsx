@@ -11,7 +11,9 @@ export default function LoginPage() {
   return (
     <main className="flex min-h-dvh items-center justify-center p-4">
       <div className="w-full max-w-sm rounded-2xl border border-border bg-surface p-8 shadow-sm">
-        <MiralityLogo />
+        <span className="dark inline-flex rounded-md bg-surface px-2 py-1">
+          <MiralityLogo />
+        </span>
         <h1 className="mt-6 text-xl font-semibold tracking-tight text-foreground">
           Log in to Mirality
         </h1>
@@ -40,6 +42,15 @@ export default function LoginPage() {
             Log In
           </button>
         </form>
+        <p className="mt-4 text-center text-sm text-muted">
+          Don&apos;t have an account?{" "}
+          <Link
+            href="/signup"
+            className="font-medium text-primary transition-colors hover:text-teal-hover"
+          >
+            Sign up
+          </Link>
+        </p>
         <Link
           href="/dashboard"
           className="mt-6 inline-flex items-center gap-1.5 text-sm font-medium text-primary transition-colors hover:text-teal-hover"

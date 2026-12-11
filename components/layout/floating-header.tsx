@@ -1,6 +1,5 @@
 "use client";
 
-import { AuthButtons } from "@/components/auth-buttons";
 import { MiralityLogo } from "@/components/mirality-logo";
 import { RobotConnectionStatus } from "@/components/robot-connection-status";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -26,7 +25,7 @@ export function FloatingHeader({ onOpenMenu }: FloatingHeaderProps) {
         <Link
           href="/dashboard"
           aria-label="Mirality dashboard"
-          className="inline-flex items-center"
+          className="inline-flex items-center object-center overflow-hidden h-10 w-30"
         >
           <MiralityLogo />
         </Link>
@@ -35,7 +34,18 @@ export function FloatingHeader({ onOpenMenu }: FloatingHeaderProps) {
       <div className="flex items-center gap-2 sm:gap-3">
         <RobotConnectionStatus status="disconnected" />
         <ThemeToggle />
-        <AuthButtons />
+        <Link
+          href="/login"
+          className="inline-flex items-center whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium text-muted transition-colors hover:text-foreground"
+        >
+          Log In
+        </Link>
+        <Link
+          href="/signup"
+          className="hidden items-center whitespace-nowrap rounded-lg bg-primary px-3.5 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-teal-hover lg:inline-flex"
+        >
+          Sign Up
+        </Link>
       </div>
     </header>
   );

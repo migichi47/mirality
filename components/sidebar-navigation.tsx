@@ -31,7 +31,7 @@ export function SidebarNavigation({ onNavigate }: SidebarNavigationProps) {
                 }`}
               >
                 <Icon
-                  className={`size-[18px] shrink-0 transition-colors ${
+                  className={`size-4.5 shrink-0 transition-colors ${
                     isActive
                       ? "text-primary"
                       : "text-muted group-hover:text-gold"

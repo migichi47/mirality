@@ -11,7 +11,9 @@ export default function SignupPage() {
   return (
     <main className="flex min-h-dvh items-center justify-center p-4">
       <div className="w-full max-w-sm rounded-2xl border border-border bg-surface p-8 shadow-sm">
-        <MiralityLogo />
+        <span className="dark inline-flex rounded-md bg-surface px-2 py-1">
+          <MiralityLogo />
+        </span>
         <h1 className="mt-6 text-xl font-semibold tracking-tight text-foreground">
           Create your Mirality account
         </h1>

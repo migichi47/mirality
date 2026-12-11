@@ -1,12 +1,5 @@
 import { PageHeader } from "@/components/page-header";
-import { RobotConnectionStatus } from "@/components/robot-connection-status";
-import {
-  Activity,
-  ArrowRight,
-  BarChart3,
-  Bot,
-  HeartPulse,
-} from "lucide-react";
+import { Activity, ArrowRight, BarChart3, Bot, HeartPulse } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -17,7 +10,8 @@ export const metadata: Metadata = {
 const PLACEHOLDER_SECTIONS = [
   {
     title: "Robot Statistics",
-    description: "Utilization, uptime, and performance metrics will appear here.",
+    description:
+      "Utilization, uptime, and performance metrics will appear here.",
     icon: BarChart3,
   },
   {
@@ -38,21 +32,18 @@ export default function DashboardPage() {
       <PageHeader title="Dashboard" />
 
       <section className="rounded-2xl border border-border bg-surface p-5">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className="flex size-11 items-center justify-center rounded-xl border border-border bg-surface-2">
-              <Bot className="size-5 text-muted" aria-hidden="true" />
-            </div>
-            <div>
-              <h2 className="text-sm font-semibold text-foreground">
-                Robot Connection
-              </h2>
-              <p className="text-sm text-muted">
-                No robot is currently connected to Mirality.
-              </p>
-            </div>
+        <div className="flex items-center gap-4">
+          <div className="flex size-11 items-center justify-center rounded-xl border border-border bg-surface-2">
+            <Bot className="size-5 text-muted" aria-hidden="true" />
           </div>
-          <RobotConnectionStatus status="disconnected" />
+          <div>
+            <h2 className="text-sm font-semibold text-foreground">
+              Robot Connection
+            </h2>
+            <p className="text-sm text-muted">
+              No robot is currently connected to Mirality.
+            </p>
+          </div>
         </div>
         <div className="mt-4 border-t border-border pt-4">
           <Link
