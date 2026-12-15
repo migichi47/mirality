@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from app.core.config import ROBOT_NAME, Settings
 from app.core.logging import get_logger
 from app.hardware.base import JOINT_NAMES, CheckOutcome, HardwareProvider, MotorProbe, MotorReading
-from app.schemas.common import CheckStatus, ConnectionState
+from app.schemas.common import CalibrationState, CheckStatus, ConnectionState, OperationalState, TelemetrySource
 from app.schemas.hardware import (
     CameraStatus,
     CheckReport,
@@ -104,6 +104,8 @@ class ConnectionMonitor:
         self._updated_at: datetime | None = None
         self._calibrated: bool | None = None
         self._enabled: bool | None = None
+        self._operational: OperationalState = OperationalState.UNKNOWN
+        self._calibration_state: CalibrationState = CalibrationState.UNKNOWN
         self._started = False
         self._task: asyncio.Task | None = None
         self._cycle_lock = asyncio.Lock()
@@ -170,6 +172,10 @@ class ConnectionMonitor:
             try:
                 readiness = await asyncio.wait_for(self._provider.readiness(), self._settings.command_timeout_s)
                 self._calibrated, self._enabled = readiness.calibrated, readiness.enabled
+                if readiness.operational is not None:
+                    self._operational = OperationalState(readiness.operational)
+                if readiness.calibration_state is not None:
+                    self._calibration_state = CalibrationState(readiness.calibration_state)
             except Exception:
                 log.exception("readiness check failed")
                 self._calibrated = self._enabled = None
@@ -206,7 +212,11 @@ class ConnectionMonitor:
         else:
             state = await self._guarded("can_state", self._provider.check_can_state)
 
-        if state is not CheckStatus.PASS:
+        if not self._provider.requires_can_bus:
+            # Virtual providers (MuJoCo) have no CAN bus; motor probing runs
+            # against the simulation engine directly.
+            pass
+        elif state is not CheckStatus.PASS:
             reason = "Skipped: the CAN interface is not operational"
             self._skip("motor_discovery", reason)
             self._skip("motor_communication", reason)
@@ -296,7 +306,9 @@ class ConnectionMonitor:
         if not self._started:
             connection = ConnectionState.UNKNOWN
         else:
-            connection = derive_robot_connection(checks, len(responding), len(expected))
+            connection = provider.robot_connection(checks, len(responding), len(expected))
+            if connection is None:
+                connection = derive_robot_connection(checks, len(responding), len(expected))
 
         status = HardwareStatus(
             mode=settings.mode,
@@ -319,6 +331,8 @@ class ConnectionMonitor:
                 ),
                 calibrated=self._calibrated,
                 enabled=self._enabled,
+                operational=self._operational,
+                calibration_state=self._calibration_state,
             ),
             leader=LeaderStatus(
                 type=settings.leader,
@@ -339,7 +353,13 @@ class ConnectionMonitor:
             robot_connection=connection,
             checks=[checks[check_id] for check_id in CHECK_LABELS],
             motors=[
-                MotorState(joint=JOINT_NAMES.get(m.id, f"ID {m.id}"), **m.__dict__) for m in self._motors
+                MotorState(
+                    joint=JOINT_NAMES.get(m.id, f"ID {m.id}"),
+                    last_feedback_at=self._updated_at if m.responding else None,
+                    source=TelemetrySource.SIMULATED if provider.simulated else TelemetrySource.PHYSICAL,
+                    **m.__dict__,
+                )
+                for m in self._motors
             ],
             tools=provider.tools(),
             cycle=self._cycle,

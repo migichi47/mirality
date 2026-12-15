@@ -1,4 +1,5 @@
 import { HardwareDiagnostics } from "@/components/hardware/hardware-diagnostics";
+import { JointTelemetry } from "@/components/hardware/joint-telemetry";
 import { RobotConnectionCard } from "@/components/hardware/robot-connection-card";
 import { PageHeader } from "@/components/page-header";
 import { Activity, BarChart3, Bot } from "lucide-react";
@@ -28,6 +29,8 @@ export default function DashboardPage() {
       <PageHeader title="Dashboard" />
 
       <RobotConnectionCard />
+
+      <JointTelemetry />
 
       <HardwareDiagnostics />
 

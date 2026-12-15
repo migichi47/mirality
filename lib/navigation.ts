@@ -1,6 +1,7 @@
 import {
   BookOpen,
   Bot,
+  Boxes,
   BrainCircuit,
   Camera,
   Database,
@@ -33,6 +34,13 @@ export const NAV_ITEMS: NavItem[] = [
     icon: Bot,
     description:
       "Direct teleoperation and manual control interfaces for connected robots.",
+  },
+  {
+    label: "Simulation",
+    href: "/simulation",
+    icon: Boxes,
+    description:
+      "MuJoCo physics simulation of the OpenArm 2.0 with a live 3D viewport.",
   },
   {
     label: "Browse Datasets",

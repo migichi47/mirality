@@ -7,6 +7,7 @@ from pydantic import BaseModel
 class Mode(StrEnum):
     SIMULATION = "simulation"
     HARDWARE = "hardware"
+    MUJOCO = "mujoco"
 
 
 class ConnectionState(StrEnum):
@@ -23,6 +24,35 @@ class CheckStatus(StrEnum):
     UNKNOWN = "unknown"
     SKIPPED = "skipped"
     PENDING = "pending"
+
+
+class OperationalState(StrEnum):
+    """What the robot is doing, separate from whether it is connected."""
+
+    IDLE = "idle"
+    INITIALIZING = "initializing"
+    READY = "ready"
+    OPERATING = "operating"
+    PAUSED = "paused"
+    FAULT = "fault"
+    EMERGENCY_STOPPED = "emergency_stopped"
+    UNKNOWN = "unknown"
+
+
+class CalibrationState(StrEnum):
+    CALIBRATED = "calibrated"
+    UNCALIBRATED = "uncalibrated"
+    CALIBRATING = "calibrating"
+    CALIBRATION_REQUIRED = "calibration_required"
+    UNKNOWN = "unknown"
+
+
+class TelemetrySource(StrEnum):
+    """Where a telemetry value came from. UNAVAILABLE = no value exists."""
+
+    SIMULATED = "simulated"
+    PHYSICAL = "physical"
+    UNAVAILABLE = "unavailable"
 
 
 class HealthResponse(BaseModel):

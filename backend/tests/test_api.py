@@ -53,6 +53,8 @@ def test_hardware_status_contract(client):
         "motors": {"expected": 8, "detected": 8, "responding_count": 8, "responding": True, "missing_ids": []},
         "calibrated": False,
         "enabled": False,
+        "operational": "idle",
+        "calibration_state": "uncalibrated",
     }
     assert body["leader"] == {"type": "ker", "connected": True, "streaming": True}
     assert body["cameras"] == {"right": True, "left": True}
@@ -92,6 +94,7 @@ def test_hardware_config(client):
         "active_probes": True,
         "camera_devices": {"right": "/dev/camera_wrist_right", "left": "/dev/camera_wrist_left"},
         "sim_scenario": "healthy",
+        "telemetry_hz": 10.0,
     }
 
 
@@ -199,7 +202,18 @@ def test_default_hardware_mode_app_uses_the_real_provider():
 
 
 def test_no_endpoint_can_start_processes_or_command_the_robot(client):
+    """The only mutating surface is read-only refresh + simulation-only endpoints.
+
+    The /api/simulation/* endpoints answer 409 outside MIRALITY_MODE=mujoco
+    (covered by the isolation tests) and only ever command the virtual model.
+    """
     paths = client.get("/openapi.json").json()["paths"]
     mutating = {(method, path) for path, ops in paths.items() for method in ops if method != "get"}
-    assert mutating == {("post", "/api/hardware/refresh")}
+    assert mutating == {
+        ("post", "/api/hardware/refresh"),
+        ("post", "/api/simulation/command"),
+        ("post", "/api/simulation/targets"),
+        ("post", "/api/simulation/gripper"),
+        ("post", "/api/simulation/action"),
+    }
     assert client.get("/api/processes").json() == {"processes": []}

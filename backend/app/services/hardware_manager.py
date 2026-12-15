@@ -4,11 +4,13 @@ from app.core.config import ROBOT_NAME, Settings
 from app.core.logging import get_logger
 from app.hardware.base import HardwareProvider
 from app.hardware.mock_provider import MockHardwareProvider
+from app.hardware.mujoco_provider import MujocoSimulationProvider
 from app.hardware.openarm_provider import APPROVED_EXECUTABLES, OpenArmHardwareProvider
 from app.schemas.common import Mode
 from app.schemas.hardware import HardwareConfig
 from app.services.connection_monitor import ConnectionMonitor, Snapshot
 from app.services.process_manager import ProcessManager
+from app.services.telemetry_service import TelemetryService
 
 log = get_logger("hardware")
 
@@ -17,10 +19,13 @@ def build_provider(settings: Settings, processes: ProcessManager) -> HardwarePro
     """Pick the provider for the requested mode.
 
     There is intentionally no fallback: hardware mode always gets the real
-    provider, and if the hardware is missing its checks report that.
+    provider, mujoco mode always gets the physics simulation, and missing
+    hardware or a failed engine is reported, not masked.
     """
     if settings.mode is Mode.SIMULATION:
         return MockHardwareProvider(settings)
+    if settings.mode is Mode.MUJOCO:
+        return MujocoSimulationProvider(settings)
     return OpenArmHardwareProvider(settings, processes)
 
 
@@ -40,6 +45,7 @@ class HardwareManager:
                 f"provider {self.provider.name!r} does not match MIRALITY_MODE={settings.mode.value}"
             )
         self.monitor = ConnectionMonitor(self.provider, settings)
+        self.telemetry = TelemetryService(self.provider, self.monitor, settings)
 
     async def start(self) -> None:
         log.info(
@@ -48,9 +54,12 @@ class HardwareManager:
                    "can_interface": self.settings.can_interface},
         )
         await self.monitor.start()
+        await self.telemetry.start()
 
     async def stop(self) -> None:
+        await self.telemetry.stop()
         await self.monitor.stop()
+        await self.provider.aclose()
         await self.processes.shutdown()
 
     @property
@@ -77,4 +86,5 @@ class HardwareManager:
             active_probes=settings.active_probes,
             camera_devices={"right": settings.camera_right_device, "left": settings.camera_left_device},
             sim_scenario=settings.sim_scenario if self.provider.simulated else None,
+            telemetry_hz=settings.telemetry_hz,
         )

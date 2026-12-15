@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
-from app.api import hardware, health
+from app.api import hardware, health, robot, simulation
 from app.core.config import Settings, load_settings
 from app.core.logging import configure_logging, get_logger
 from app.hardware.base import HardwareProvider
@@ -57,4 +57,7 @@ def create_app(
     app.include_router(health.router)
     app.include_router(hardware.router)
     app.include_router(hardware.ws_router)
+    app.include_router(robot.router)
+    app.include_router(simulation.router)
+    app.include_router(simulation.ws_router)
     return app

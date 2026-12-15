@@ -8,6 +8,7 @@ for a physical connection.
 import math
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 from app.core.config import Settings
 from app.hardware.base import (
@@ -17,7 +18,9 @@ from app.hardware.base import (
     MotorProbe,
     MotorReading,
     Readiness,
+    TelemetrySnapshot,
 )
+from app.schemas.common import CalibrationState, OperationalState, TelemetrySource
 
 
 @dataclass(frozen=True)
@@ -104,6 +107,7 @@ class MockHardwareProvider(HardwareProvider):
                     id=motor_id,
                     detected=True,
                     responding=True,
+                    enabled=False,
                     position_rad=round(amplitude * math.sin(omega * t + motor_id), 4),
                     velocity_rad_s=round(amplitude * omega * math.cos(omega * t + motor_id), 4),
                     torque_nm=round(0.05 * math.sin(0.5 * t + motor_id), 4),
@@ -153,4 +157,23 @@ class MockHardwareProvider(HardwareProvider):
         return CheckOutcome.fail(f"Simulated {side} in-gripper camera not present")
 
     async def readiness(self) -> Readiness:
-        return Readiness(calibrated=False, enabled=False)
+        return Readiness(
+            calibrated=False,
+            enabled=False,
+            operational=OperationalState.IDLE.value,
+            calibration_state=CalibrationState.UNCALIBRATED.value,
+        )
+
+    async def read_telemetry(self) -> TelemetrySnapshot:
+        probe = await self.probe_motors()
+        now = datetime.now(timezone.utc)
+        motors = {m.id: m for m in probe.motors}
+        feedback = {m.id: now for m in probe.motors if m.responding}
+        gripper = motors.get(8)
+        return TelemetrySnapshot(
+            source=TelemetrySource.SIMULATED,
+            captured_at=now,
+            motors=motors,
+            motor_feedback_at=feedback,
+            gripper_open_fraction=(abs(gripper.position_rad) / 0.785) if gripper and gripper.position_rad else None,
+        )

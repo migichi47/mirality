@@ -1,0 +1,97 @@
+"""Robot state + telemetry API and WebSocket tests."""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import create_app
+
+
+# -- telemetry endpoints (mock provider) --------------------------------------
+
+def test_robot_state_fields(sim_settings):
+    with TestClient(create_app(sim_settings)) as client:
+        client.post("/api/hardware/refresh")
+        res = client.get("/api/robot/state")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["connection"] == "connected"
+        assert body["source"] == "simulated"
+        assert body["operational"] == "idle"
+        assert body["calibration_state"] == "uncalibrated"
+        assert body["motors_responding"] == 8
+        assert body["motors_expected"] == 8
+
+
+def test_robot_telemetry_motors(sim_settings):
+    with TestClient(create_app(sim_settings)) as client:
+        client.post("/api/hardware/refresh")
+        res = client.get("/api/robot/telemetry")
+        assert res.status_code == 200
+        body = res.json()
+        assert body["source"] == "simulated"
+        assert body["simulated"] is True
+        assert len(body["motors"]) == 8
+        j1 = body["motors"][0]
+        assert j1["joint"] == "J1"
+        assert j1["position_rad"] is not None
+        assert j1["enabled"] is False  # mock robot is never armed
+        assert j1["last_feedback_at"] is not None
+        assert j1["source"] == "simulated"
+        assert body["can"]["interface"] == "can0"
+        assert body["can"]["up"] is True
+        assert len(body["cameras"]) == 2
+        assert body["cameras"][0]["present"] is True
+
+
+def test_motors_cameras_can_sub_endpoints(sim_settings):
+    with TestClient(create_app(sim_settings)) as client:
+        assert len(client.get("/api/robot/motors").json()) == 8
+        assert len(client.get("/api/robot/cameras").json()) == 2
+        assert client.get("/api/robot/can").json()["bitrate"] == 1_000_000
+
+
+def test_hardware_mode_telemetry_is_honest(hw_settings):
+    """Physical mode with no hardware: no invented values."""
+    from app.hardware.openarm_provider import OpenArmHardwareProvider
+
+    class _NoRunner:
+        def available(self, executable: str) -> bool:
+            return False
+
+        async def run(self, argv, *, timeout, interrupt_on_timeout=False):
+            raise AssertionError("no external command may run")
+
+    provider = OpenArmHardwareProvider(hw_settings, runner=_NoRunner())
+    with TestClient(create_app(hw_settings, provider=provider)) as client:
+        client.post("/api/hardware/refresh")
+        body = client.get("/api/robot/telemetry").json()
+        assert body["simulated"] is False
+        assert body["source"] == "physical"
+        assert body["connection"] in ("disconnected", "unknown")
+        for motor in body["motors"]:
+            assert motor["position_rad"] is None
+            assert motor["enabled"] is None
+            assert motor["last_feedback_at"] is None
+        assert body["can"]["up"] in (False, None)
+
+
+# -- telemetry websocket -------------------------------------------------------
+
+def test_telemetry_websocket_streams(sim_settings):
+    with TestClient(create_app(sim_settings)) as client:
+        with client.websocket_connect("/ws/telemetry") as ws:
+            first = ws.receive_json()
+            assert first["type"] == "robot_telemetry"
+            assert len(first["telemetry"]["motors"]) == 8
+            assert first["telemetry"]["captured_at"] is not None
+            second = ws.receive_json()
+            assert second["type"] == "robot_telemetry"
+
+
+def test_telemetry_websocket_origin_rejected(sim_settings):
+    with TestClient(create_app(sim_settings)) as client:
+        with pytest.raises(Exception):
+            with client.websocket_connect(
+                "/ws/telemetry", headers={"origin": "http://evil.example"}
+            ) as ws:
+                ws.receive_json()

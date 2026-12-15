@@ -1,8 +1,10 @@
 # Mirality Core (backend) — v0.1
 
 Local Python service that sits between the Mirality dashboard (Next.js) and the
-OpenArm 2.0 hardware. In v0.1 it **observes** hardware connections and reports
-them over REST and WebSocket. It does not command the robot.
+OpenArm 2.0 hardware. It **observes** hardware connections, reports them over
+REST and WebSocket, streams telemetry — and can run a **virtual OpenArm in
+MuJoCo** (`MIRALITY_MODE=mujoco`, see `docs/simulation.md`). It never commands
+the physical robot.
 
 ```
 Next.js dashboard ──HTTP/WS──► Mirality Core (FastAPI, inside WSL2 Ubuntu)
@@ -52,6 +54,9 @@ Open <http://localhost:3000/dashboard>. The backend listens on
 Other modes:
 
 ```powershell
+# MuJoCo simulation: a virtual OpenArm you can move from the dashboard
+wsl -d Ubuntu-22.04 -- bash -lc "MIRALITY_MODE=mujoco ./run.sh serve"
+
 # real hardware (never falls back to simulation)
 wsl -d Ubuntu-22.04 -- bash -lc "MIRALITY_MODE=hardware ./run.sh serve"
 
@@ -73,7 +78,7 @@ with exit code 2; it is never replaced by a default.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `MIRALITY_MODE` | `simulation` | `simulation` or `hardware` (alias `real`) |
+| `MIRALITY_MODE` | `simulation` | `simulation`, `hardware` (alias `real`) or `mujoco` (MuJoCo sim) |
 | `ROBOT` | `pedestal` | only `pedestal` is accepted |
 | `LEADER` | `ker` | only `ker` is accepted |
 | `CAN_INTERFACE` | `can0` | SocketCAN interface of the arm |
@@ -87,6 +92,8 @@ with exit code 2; it is never replaced by a default.
 | `MIRALITY_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | origins allowed for REST and WebSocket |
 | `MIRALITY_LOG_LEVEL` / `MIRALITY_LOG_FORMAT` | `INFO` / `json` | structured logs on stderr (`text` for reading by eye) |
 | `MIRALITY_COMMAND_TIMEOUT` | `5` | seconds for a quick external command |
+| `MIRALITY_TELEMETRY_HZ` | `10` | `/ws/telemetry` publish rate (1–60 Hz) |
+| `MIRALITY_SIM_MAX_JOINT_SPEED` | `1.0` | rad/s limit for simulated joint target ramps |
 
 Frontend: `NEXT_PUBLIC_MIRALITY_API_URL` (default `http://127.0.0.1:8765`).
 
@@ -99,15 +106,20 @@ app/
   api/hardware.py            /api/hardware/*, /ws/hardware
   core/config.py             validated environment configuration
   core/logging.py            JSON / text structured logging
-  hardware/base.py           HardwareProvider interface (observe-only)
+  hardware/base.py           HardwareProvider + SimulationCapable interfaces
   hardware/mock_provider.py  simulated OpenArm + KER + cameras
   hardware/openarm_provider.py  real hardware, read-only
+  hardware/mujoco_provider.py   MuJoCo physics simulation provider
+  simulation/engine.py       threaded MuJoCo stepper (openarm-mujoco model)
   services/connection_monitor.py  shared check loop, status derivation
+  services/telemetry_service.py   shared telemetry publisher (10 Hz default)
   services/hardware_manager.py    provider selection, wiring
   services/process_manager.py     approved, shell-free process execution
   schemas/                   Pydantic request/response models
-tests/                       65 tests, no hardware required
+tests/                       95 tests, no hardware required (mujoco tests run real physics)
 docs/api.md                  API reference
+docs/simulation.md           MuJoCo simulation guide
+docs/telemetry.md            robot state & telemetry model
 docs/wsl2-can.md             WSL2 / SocketCAN / usbipd investigation
 ```
 
@@ -141,13 +153,14 @@ appears, or on `POST /api/hardware/refresh`.
 
 ## Simulation vs. physical hardware
 
-| | Simulation (`mock`) | Hardware (`openarm`) |
-|---|---|---|
-| Service, REST, WebSocket, dashboard | works, verified | works, verified with nothing attached |
-| Status values | synthetic, flagged `simulated: true` everywhere | observed; never synthetic |
-| Motors | 8 simulated joints with moving position/velocity/torque/temperature | answered / not answered only (no telemetry yet) |
-| Calibrated / enabled | `false` / `false` | `null` (unknown) |
-| Tested against a real robot | n/a | **no** |
+| | Simulation (`mock`) | MuJoCo (`mujoco`) | Hardware (`openarm`) |
+|---|---|---|---|
+| Service, REST, WebSocket, dashboard | works, verified | works, verified | works, verified with nothing attached |
+| Status values | synthetic, flagged `simulated: true` everywhere | real physics, flagged simulated | observed; never synthetic |
+| Motors | 8 simulated joints with sine-wave telemetry | 8 real `qpos/qvel/qacc/torque` from `mj_step` | answered / not answered only (no telemetry yet) |
+| Commands | none | joint targets, gripper, lift/home, pause/reset/stop | none — monitoring stays read-only |
+| Calibrated / enabled | `false` / `false` | `calibrated` / enabled while stepping | `null` (unknown) |
+| Tested against a real robot | n/a | n/a | **no** |
 
 What has actually been run in hardware mode: the service inside this PC's WSL2
 with no adapter, KER or cameras attached. It reported every device missing with
@@ -158,7 +171,11 @@ CLI output reconstructed from the upstream sources.
 ## Safety
 
 Monitoring is read-only. The service never enables torque, calibrates, runs a
-demo, changes IDs or baudrates, or writes motor parameters. Specifically:
+demo, changes IDs or baudrates, or writes motor parameters. Simulation
+commands live behind a separate interface (`SimulationCapable`) implemented
+only by the MuJoCo provider — in `hardware` and `simulation` modes every
+`/api/simulation/*` endpoint answers 409, and the engine has no code path to
+CAN, USB or OpenArm tools. Specifically:
 
 - **`openarm-can-cli monitor` and `diagnose` are not used.** In the upstream
   source (`openarm_can`, `setup/cli/commands/monitor_motor_status_commands.cpp`
@@ -174,8 +191,10 @@ demo, changes IDs or baudrates, or writes motor parameters. Specifically:
   test asserts no forbidden subcommand is ever issued.
 - The process manager only launches executables on an approved list (`ip`,
   `openarm-can-cli`, `openarm-ker-cli`), always as an argument list, never via a
-  shell. No API endpoint accepts a command. The only non-GET endpoint is
-  `POST /api/hardware/refresh`, which re-runs the read-only checks.
+  shell. The only physical-hardware POST endpoint is
+  `POST /api/hardware/refresh`, which re-runs the read-only checks; the
+  `/api/simulation/*` endpoints exist only in `mujoco` mode and only command
+  the virtual model.
 
 ## Remaining blockers for real OpenArm integration
 

@@ -151,6 +151,102 @@ Runs one monitoring cycle immediately, including the rate-limited probes, and
 returns the diagnostics body. Read-only towards the robot. In hardware mode it
 can take several seconds (motor register read, 3 s KER stream window).
 
+## GET /api/robot/state
+
+Structured robot state — connection, operational and calibration state are
+distinct fields.
+
+```json
+{
+  "mode": "mujoco",
+  "simulated": true,
+  "provider": "openarm-mujoco",
+  "source": "simulated",
+  "connection": "connected",
+  "operational": "ready",
+  "calibration_state": "calibrated",
+  "enabled": true,
+  "motors_responding": 8,
+  "motors_expected": 8,
+  "leader_streaming": false,
+  "cameras": { "right": null, "left": null },
+  "can_up": false,
+  "updated_at": "2026-12-15T15:31:55Z"
+}
+```
+
+`operational`: `idle`, `initializing`, `ready`, `operating`, `paused`,
+`fault`, `emergency_stopped`, `unknown`.
+`calibration_state`: `calibrated`, `uncalibrated`, `calibrating`,
+`calibration_required`, `unknown`.
+
+## GET /api/robot/telemetry
+
+Full telemetry frame (also the WS payload). `null` = not measured.
+
+```json
+{
+  "mode": "mujoco",
+  "source": "simulated",
+  "captured_at": "2026-12-15T15:31:55Z",
+  "connection": "connected",
+  "operational": "operating",
+  "motors": [
+    {
+      "id": 1, "joint": "J1", "detected": true, "responding": true,
+      "enabled": true,
+      "position_rad": 0.3001, "velocity_rad_s": 0.42, "acceleration_rad_s2": 3.1,
+      "torque_nm": 0.82, "control": 0.31,
+      "temperature_mos_c": null, "temperature_rotor_c": null,
+      "fault": null, "last_feedback_at": "2026-12-15T15:31:55Z",
+      "source": "simulated"
+    }
+  ],
+  "can": { "interface": "can0", "exists": null, "up": null, "...": "..." },
+  "leader": { "type": "ker", "present": false, "streaming": null },
+  "cameras": [ { "side": "right", "present": null, "streaming": null } ],
+  "gripper": { "position_rad": -0.78, "open_fraction": 0.99 },
+  "ee_position": [0.21, -0.15, 0.47],
+  "sim_time_s": 42.1,
+  "contacts": 2
+}
+```
+
+## GET /api/robot/motors · /api/robot/cameras · /api/robot/can
+
+The matching slices of the telemetry frame.
+
+## GET /api/simulation/status
+
+MuJoCo engine state. **409** when the backend is not in `mujoco` mode.
+
+```json
+{
+  "active": true, "state": "running",
+  "scene": "pedestal", "model": "openarm_v2_pedestal", "arm": "right",
+  "sim_time_s": 42.1, "physics_hz": 1000, "realtime_rate": 1960,
+  "contacts": 0, "targets": [0, 0, 0, 1.5708, 0, 0, 0, 0],
+  "limits": [{"joint": "J1", "min": -1.396, "max": 3.491}, "…8 total"],
+  "actions": ["lift", "home"], "error": null, "simulated": true
+}
+```
+
+## POST /api/simulation/command · /targets · /gripper · /action
+
+Commands for the virtual robot only — 409 in `simulation`/`hardware` mode.
+
+- `command`: `{"action": "start"|"pause"|"resume"|"reset"|"stop"}`
+- `targets`: `{"targets": [8 finite floats in rad]}` — 422 outside model limits
+- `gripper`: `{"action": "open"|"close"}` or `{"position": -0.785..0.0}`
+- `action`: `{"name": "lift"|"home"}`
+
+All return `{ok, message, status}`.
+
+## WebSocket /ws/telemetry
+
+Like `/ws/hardware`, but streams `{"type":"robot_telemetry","telemetry":{…}}`
+at `MIRALITY_TELEMETRY_HZ` (default 10 Hz).
+
 ## GET /api/processes
 
 External processes currently supervised by the process manager. Read-only;

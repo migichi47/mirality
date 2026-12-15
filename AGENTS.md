@@ -23,4 +23,6 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - Tests: `cd backend; wsl -d Ubuntu-22.04 -- bash -lc "./run.sh test"`. Frontend checks: `npm run lint`, `npx tsc --noEmit`, `npm run build`.
 - `$` inside a `wsl -- bash -lc '...'` string is expanded by the outer WSL shell; pipe a script with `bash -s` instead.
 - Hardware monitoring must stay read-only. `openarm-can-cli monitor` and `diagnose` enable motor torque; `discover` and `can_configure` reconfigure the CAN interface. None may run automatically.
-- Frontend talks to the backend only through `lib/mirality-api.ts` and `lib/hardware-store.ts`.
+- `MIRALITY_MODE=mujoco` runs the MuJoCo simulation (openarm-mujoco package, pedestal scene). `/api/simulation/*` endpoints 409 in other modes; sim commands never reach CAN.
+- Frontend tests: `npm test` (vitest, node env). Robot model assets for the 3D viewport live in `public/models/`.
+- Frontend talks to the backend only through `lib/mirality-api.ts`, `lib/hardware-store.ts`, `lib/telemetry-store.ts` and `lib/simulation-store.ts`.

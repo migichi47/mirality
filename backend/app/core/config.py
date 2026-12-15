@@ -21,6 +21,8 @@ _MODE_ALIASES = {
     "sim": Mode.SIMULATION,
     "hardware": Mode.HARDWARE,
     "real": Mode.HARDWARE,
+    "mujoco": Mode.MUJOCO,
+    "mj": Mode.MUJOCO,
 }
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
@@ -51,6 +53,8 @@ class Settings(BaseModel):
     camera_left_device: str = "/dev/camera_wrist_left"
     can_adapter_usb_id: str | None = None
     expected_motor_ids: tuple[int, ...] = EXPECTED_MOTOR_IDS
+    telemetry_hz: float = Field(default=10.0, ge=1.0, le=60.0)
+    sim_max_joint_speed: float = Field(default=1.0, gt=0, le=10.0)
 
     @field_validator("robot")
     @classmethod
@@ -113,7 +117,7 @@ class Settings(BaseModel):
 
     @property
     def simulated(self) -> bool:
-        return self.mode is Mode.SIMULATION
+        return self.mode is not Mode.HARDWARE
 
 
 def _parse_bool(name: str, raw: str) -> bool:
@@ -138,7 +142,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         mode = _MODE_ALIASES.get(raw_mode.strip().lower())
         if mode is None:
             raise ConfigError(
-                f"MIRALITY_MODE must be 'simulation' or 'hardware', got {raw_mode!r}. "
+                f"MIRALITY_MODE must be 'simulation', 'hardware' or 'mujoco', got {raw_mode!r}. "
                 "Refusing to start rather than guess an operating mode."
             )
         values["mode"] = mode
@@ -157,6 +161,8 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     take("CAMERA_RIGHT_DEVICE", "camera_right_device")
     take("CAMERA_LEFT_DEVICE", "camera_left_device")
     take("CAN_ADAPTER_USB_ID", "can_adapter_usb_id")
+    take("MIRALITY_TELEMETRY_HZ", "telemetry_hz")
+    take("MIRALITY_SIM_MAX_JOINT_SPEED", "sim_max_joint_speed")
 
     if (raw := env.get("MIRALITY_ACTIVE_PROBES")) is not None and raw.strip():
         values["active_probes"] = _parse_bool("MIRALITY_ACTIVE_PROBES", raw)

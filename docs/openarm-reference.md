@@ -172,3 +172,23 @@ lerobot-train \
 - Cameras = 2× in-gripper Arducam B0495 only.
 - Backend = a service we build (executes the commands above; UI can't shell out).
 - **UNVERIFIED RISK**: SocketCAN inside WSL2 — needs kernel CAN modules + `usbipd-win` USB passthrough. Validate: `usbipd bind/attach` → `modprobe can can_raw` → `ip link show` → `openarm-can-cli discover`.
+
+## 6. Appendix — verified 2026-12-15 (Mirality Core v0.2 work)
+
+- **`openarm-mujoco`** is a real PyPI package (`openarm_mujoco.v2`, v3.1.0 on
+  mujoco 4.1.0): `openarm_pedestal_xml()` / `openarm_cell_xml()` /
+  `openarm_demo_xml()` return scene paths; `JointResolver(model)` maps
+  `[J1..J7, finger]` driver arrays into `ctrl`/`qpos`.
+- **Pedestal scene**: bimanual torso, 18 joints (2 arms × 7 + 2 finger pairs),
+  16 position actuators (ctrlrange = joint range, e.g. right J1 [-1.396, 3.491]),
+  `home` keyframe (J4 = π/2), timestep 1 ms, ~9,700 steps/s on a laptop CPU.
+- **Gripper**: right `finger_joint1` range [-0.785, 0]; **-0.785 = open**,
+  **0 = closed** (measured fingertip distance 0.131 m vs 0.019 m).
+  `finger_joint2` is unactuated, mimics joint1 via an equality constraint.
+- Sites: `arm_origin`, `left/right_ee_control_point`. Cameras in scene:
+  `camera_wrist_left/right`, `camera_head_left/right`.
+- **`dora-openarm-mujoco`** node accepts 8-float position arrays per arm and
+  drives either `qpos` (kinematic, default) or `ctrl` (dynamic, `--ctrl`).
+- ⚠ Confirmed in upstream source (`openarm_can`, `monitor_motor_status_commands.cpp`,
+  `diagnose_commands.cpp`): `openarm-can-cli monitor` and `diagnose` call
+  `enable_all()` (torque ON) before sampling — unsafe for status checks.

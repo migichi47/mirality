@@ -3,7 +3,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from app.schemas.common import CheckStatus, ConnectionState, Mode
+from app.schemas.common import (
+    CalibrationState,
+    CheckStatus,
+    ConnectionState,
+    Mode,
+    OperationalState,
+    TelemetrySource,
+)
 
 
 class MotorSummary(BaseModel):
@@ -24,6 +31,8 @@ class RobotStatus(BaseModel):
     # Operational readiness is separate from connection. None = not determinable.
     calibrated: bool | None
     enabled: bool | None
+    operational: OperationalState = OperationalState.UNKNOWN
+    calibration_state: CalibrationState = CalibrationState.UNKNOWN
 
 
 class LeaderStatus(BaseModel):
@@ -68,12 +77,18 @@ class MotorState(BaseModel):
     joint: str
     detected: bool
     responding: bool
+    # None = the provider could not verify the torque state.
+    enabled: bool | None = None
     position_rad: float | None = None
     velocity_rad_s: float | None = None
+    acceleration_rad_s2: float | None = None
     torque_nm: float | None = None
+    control: float | None = None
     temperature_mos_c: float | None = None
     temperature_rotor_c: float | None = None
     fault: str | None = None
+    last_feedback_at: datetime | None = None
+    source: TelemetrySource = TelemetrySource.UNAVAILABLE
 
 
 class HardwareDiagnostics(BaseModel):
@@ -102,6 +117,7 @@ class HardwareConfig(BaseModel):
     active_probes: bool
     camera_devices: dict[str, str]
     sim_scenario: str | None
+    telemetry_hz: float = 10.0
 
 
 class HardwareSnapshotMessage(BaseModel):

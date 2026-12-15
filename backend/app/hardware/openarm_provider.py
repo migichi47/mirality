@@ -24,6 +24,7 @@ import stat
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
 
@@ -35,7 +36,9 @@ from app.hardware.base import (
     MotorProbe,
     MotorReading,
     Readiness,
+    TelemetrySnapshot,
 )
+from app.schemas.common import TelemetrySource
 from app.services.process_manager import CommandResult, ExecutableNotFound
 
 IP = "ip"
@@ -137,6 +140,8 @@ class OpenArmHardwareProvider(HardwareProvider):
         self._dev = dev_root
         self._is_linux = platform.startswith("linux")
         self._require_char_device = require_char_device
+        self._last_motors: list[MotorReading] = []
+        self._last_motor_probe_at: datetime | None = None
 
     # -- helpers --------------------------------------------------------
 
@@ -385,6 +390,8 @@ class OpenArmHardwareProvider(HardwareProvider):
             communication = CheckOutcome.ok(
                 f"All {len(expected)} motors answered a register query", responding_ids=responding, control_modes=modes,
             )
+        self._last_motors = motors
+        self._last_motor_probe_at = datetime.now(timezone.utc)
         return MotorProbe(discovery=discovery, communication=communication, motors=motors)
 
     # -- leader (KER) ---------------------------------------------------
@@ -485,3 +492,27 @@ class OpenArmHardwareProvider(HardwareProvider):
         # Calibration and torque state cannot be read without a verified,
         # read-only method on real hardware yet. Unknown, never assumed.
         return Readiness(calibrated=None, enabled=None)
+
+    # -- telemetry --------------------------------------------------------
+
+    async def read_telemetry(self) -> TelemetrySnapshot:
+        """Physical telemetry limited to what was actually probed.
+
+        Motors answer register queries only during the rate-limited probe;
+        positions/velocities are not readable without enabling torque (the
+        monitor/diagnose commands do that, so they stay off), so those fields
+        stay None rather than being invented.
+        """
+        now = datetime.now(timezone.utc)
+        motors = {m.id: m for m in self._last_motors}
+        feedback = {
+            m.id: self._last_motor_probe_at
+            for m in self._last_motors
+            if m.responding and self._last_motor_probe_at is not None
+        }
+        return TelemetrySnapshot(
+            source=TelemetrySource.PHYSICAL,
+            captured_at=now,
+            motors=motors,
+            motor_feedback_at=feedback,
+        )
