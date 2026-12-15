@@ -75,13 +75,14 @@
   --color-teal-3: var(--teal-3);
   --color-teal-hover: var(--teal-hover);
   --color-teal-active: var(--teal-active);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-montserrat);
+  --font-mono: var(--font-jetbrains-mono);
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
+  font-family: var(--font-sans), sans-serif;
 }
 
 /* Mirality teal scrollbar */
