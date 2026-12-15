@@ -1,7 +1,8 @@
+import { HardwareDiagnostics } from "@/components/hardware/hardware-diagnostics";
+import { RobotConnectionCard } from "@/components/hardware/robot-connection-card";
 import { PageHeader } from "@/components/page-header";
-import { Activity, ArrowRight, BarChart3, Bot, HeartPulse } from "lucide-react";
+import { Activity, BarChart3, Bot } from "lucide-react";
 import type { Metadata } from "next";
-import Link from "next/link";
 
 export const metadata: Metadata = {
   title: "Dashboard",
@@ -19,11 +20,6 @@ const PLACEHOLDER_SECTIONS = [
     description: "Connected robots in your fleet will be listed here.",
     icon: Bot,
   },
-  {
-    title: "System Health",
-    description: "Service and hardware health indicators will appear here.",
-    icon: HeartPulse,
-  },
 ];
 
 export default function DashboardPage() {
@@ -31,32 +27,11 @@ export default function DashboardPage() {
     <div className="flex flex-col gap-6">
       <PageHeader title="Dashboard" />
 
-      <section className="rounded-2xl border border-border bg-surface p-5">
-        <div className="flex items-center gap-4">
-          <div className="flex size-11 items-center justify-center rounded-xl border border-border bg-surface-2">
-            <Bot className="size-5 text-muted" aria-hidden="true" />
-          </div>
-          <div>
-            <h2 className="text-sm font-semibold text-foreground">
-              Robot Connection
-            </h2>
-            <p className="text-sm text-muted">
-              No robot is currently connected to Mirality.
-            </p>
-          </div>
-        </div>
-        <div className="mt-4 border-t border-border pt-4">
-          <Link
-            href="/control-robot"
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-primary transition-colors hover:text-teal-hover"
-          >
-            Go to Control Robot
-            <ArrowRight className="size-3.5" aria-hidden="true" />
-          </Link>
-        </div>
-      </section>
+      <RobotConnectionCard />
 
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <HardwareDiagnostics />
+
+      <section className="grid gap-4 sm:grid-cols-2">
         {PLACEHOLDER_SECTIONS.map((section) => {
           const Icon = section.icon;
           return (

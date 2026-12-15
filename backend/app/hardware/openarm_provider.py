@@ -1,0 +1,487 @@
+"""Read-only observation of a physical OpenArm 2.0 + KER + in-gripper cameras.
+
+STATUS: written against the OpenArm sources and docs, NOT yet exercised
+against physical hardware. Every check reports what it actually observed; if
+a tool, driver or device is missing the check says so and never passes.
+
+Safety: this provider only runs commands that do not enable torque, move the
+robot, or change motor/interface configuration.
+
+  used      ip -details -json link show dev <iface>   (read interface state)
+            openarm-can-cli -i <iface> show_param     (register read-back only)
+            openarm-ker-cli stream                    (reads encoder frames)
+
+  NOT used  openarm-can-cli monitor / diagnose  -> both call enable_all()
+            (torque ON) before sampling, see openarm_can setup/cli/commands.
+            openarm-can-cli discover / can_configure -> reconfigure the
+            interface with `sudo ip link set`.
+            enable, set_zero, write_param, change_id, change_baud, clear_error.
+"""
+
+import json
+import re
+import stat
+import sys
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+from app.core.config import Settings
+from app.hardware.base import (
+    CameraSide,
+    CheckOutcome,
+    HardwareProvider,
+    MotorProbe,
+    MotorReading,
+    Readiness,
+)
+from app.services.process_manager import CommandResult, ExecutableNotFound
+
+IP = "ip"
+CAN_CLI = "openarm-can-cli"
+KER_CLI = "openarm-ker-cli"
+APPROVED_EXECUTABLES = (IP, CAN_CLI, KER_CLI)
+
+# Subcommands this provider is allowed to pass to openarm-can-cli.
+READ_ONLY_CAN_SUBCOMMANDS = frozenset({"show_param"})
+
+ARPHRD_CAN = "280"
+KER_USB_VENDOR = "303a"
+KER_USB_PRODUCT = "4002"
+USB_ROOT_HUB_VENDOR = "1d6b"
+
+SHOW_PARAM_TIMEOUT_S = 20.0
+KER_STREAM_WINDOW_S = 3.0
+
+WSL_DOC = "backend/docs/wsl2-can.md"
+
+_MOTOR_SECTION_RE = re.compile(r"MOTOR ID: 0x([0-9a-fA-F]+)")
+_CTRL_MODE_RE = re.compile(r"^Control Mode\s.*?(\d+ \(\w+\))\s*$", re.MULTILINE)
+_KER_STREAM_RE = re.compile(
+    r"^(?P<rate>\d+(?:\.\d+)?)Hz recv=(?P<recv>\d+) lost=(?P<lost>\d+) badsum=(?P<badsum>\d+) angles=\[(?P<angles>.*)\]"
+)
+
+
+class CommandRunner(Protocol):
+    def available(self, executable: str) -> bool: ...
+
+    async def run(
+        self, argv: Sequence[str], *, timeout: float, interrupt_on_timeout: bool = False
+    ) -> CommandResult: ...
+
+
+@dataclass(frozen=True)
+class UsbDevice:
+    vendor: str
+    product: str
+    name: str
+
+    @property
+    def usb_id(self) -> str:
+        return f"{self.vendor}:{self.product}"
+
+
+def _read(path: Path) -> str | None:
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return None
+
+
+def _tail(text: str, lines: int = 6) -> str:
+    return "\n".join(text.strip().splitlines()[-lines:])
+
+
+def parse_show_param(stdout: str) -> dict[int, dict[str, object]]:
+    """Parse `openarm-can-cli show_param` output into {motor_id: {...}}.
+
+    Format taken from openarm_can setup/cli/commands/motor_read_param_commands.cpp:
+    one block per motor headed by "MOTOR ID: 0x<id> (Response ID: 0x<id>)",
+    followed by either "[!] NO RESPONSE FROM MOTOR" or a register table.
+    """
+    motors: dict[int, dict[str, object]] = {}
+    matches = list(_MOTOR_SECTION_RE.finditer(stdout))
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(stdout)
+        section = stdout[match.end():end]
+        responded = "NO RESPONSE FROM MOTOR" not in section and re.search(
+            r"^Master ID\s", section, re.MULTILINE
+        ) is not None
+        mode = _CTRL_MODE_RE.search(section)
+        motors[int(match.group(1), 16)] = {
+            "responded": responded,
+            "control_mode": mode.group(1) if mode and responded else None,
+        }
+    return motors
+
+
+class OpenArmHardwareProvider(HardwareProvider):
+    name = "openarm"
+    simulated = False
+    probes_are_cheap = False
+
+    def __init__(
+        self,
+        settings: Settings,
+        runner: CommandRunner,
+        *,
+        sysfs_root: Path = Path("/sys"),
+        dev_root: Path = Path("/dev"),
+        platform: str = sys.platform,
+        require_char_device: bool = True,
+    ) -> None:
+        self._settings = settings
+        self._runner = runner
+        self._sysfs = sysfs_root
+        self._dev = dev_root
+        self._is_linux = platform.startswith("linux")
+        self._require_char_device = require_char_device
+
+    # -- helpers --------------------------------------------------------
+
+    def tools(self) -> dict[str, bool]:
+        return {tool: self._runner.available(tool) for tool in APPROVED_EXECUTABLES}
+
+    def _not_linux(self) -> CheckOutcome:
+        return CheckOutcome.fail(
+            "Real hardware mode requires Linux (WSL2 Ubuntu); this service is running on another OS",
+            error="unsupported platform",
+            hint="Start the backend inside WSL2 Ubuntu 22.04, or use MIRALITY_MODE=simulation.",
+        )
+
+    @property
+    def _net_path(self) -> Path:
+        return self._sysfs / "class" / "net" / self._settings.can_interface
+
+    def _usb_devices(self) -> list[UsbDevice] | None:
+        root = self._sysfs / "bus" / "usb" / "devices"
+        if not root.is_dir():
+            return None
+        devices = []
+        for entry in sorted(root.iterdir()):
+            vendor, product = _read(entry / "idVendor"), _read(entry / "idProduct")
+            if vendor and product:
+                devices.append(UsbDevice(vendor.lower(), product.lower(), _read(entry / "product") or ""))
+        return devices
+
+    async def _run(self, argv: list[str], *, timeout: float, interrupt_on_timeout: bool = False) -> CommandResult:
+        if argv[0] == CAN_CLI and not READ_ONLY_CAN_SUBCOMMANDS.intersection(argv[1:]):
+            raise RuntimeError("refusing to run a non read-only openarm-can-cli command")
+        return await self._runner.run(argv, timeout=timeout, interrupt_on_timeout=interrupt_on_timeout)
+
+    # -- CAN ------------------------------------------------------------
+
+    async def check_can_adapter(self) -> CheckOutcome:
+        if not self._is_linux:
+            return self._not_linux()
+        iface = self._settings.can_interface
+        device_link = self._net_path / "device"
+
+        if device_link.exists():
+            real = device_link.resolve()
+            driver_link = device_link / "driver"
+            driver = driver_link.resolve().name if driver_link.exists() else "unknown"
+            for candidate in (real, *real.parents):
+                vendor, product = _read(candidate / "idVendor"), _read(candidate / "idProduct")
+                if vendor and product:
+                    name = _read(candidate / "product") or "USB device"
+                    return CheckOutcome.ok(
+                        f"USB-to-CAN adapter {vendor}:{product} ({name}) backs {iface} (driver {driver})",
+                        usb_id=f"{vendor}:{product}", product=name, driver=driver,
+                    )
+            return CheckOutcome.unknown(
+                f"{iface} exists but is not backed by a USB device (driver {driver})", driver=driver,
+            )
+        if self._net_path.exists():
+            return CheckOutcome.unknown(f"{iface} is a virtual interface; no USB-to-CAN adapter is involved")
+
+        devices = self._usb_devices()
+        attach_hint = (
+            "Attach the adapter to WSL from Windows: `usbipd list`, `usbipd bind --busid <id>`, "
+            f"`usbipd attach --wsl --busid <id>`. See {WSL_DOC}."
+        )
+        if devices is None:
+            return CheckOutcome.fail(
+                "No USB bus is visible to Linux, so no USB-to-CAN adapter can be attached",
+                error="/sys/bus/usb/devices does not exist", hint=attach_hint,
+            )
+        configured = self._settings.can_adapter_usb_id
+        if configured:
+            if any(device.usb_id == configured for device in devices):
+                return CheckOutcome.ok(
+                    f"USB device {configured} is attached but has not created {iface}",
+                    usb_id=configured,
+                )
+            return CheckOutcome.fail(f"USB device {configured} (CAN_ADAPTER_USB_ID) is not attached", hint=attach_hint)
+        others = [device for device in devices if device.vendor != USB_ROOT_HUB_VENDOR]
+        if not others:
+            return CheckOutcome.fail("No USB devices are attached to this Linux environment", hint=attach_hint)
+        return CheckOutcome.unknown(
+            f"{len(others)} USB device(s) attached but none backs {iface}; the adapter cannot be identified",
+            hint="Set CAN_ADAPTER_USB_ID=<vendor:product> so the adapter can be recognised before its driver binds.",
+            attached=[device.usb_id for device in others],
+        )
+
+    async def check_can_interface(self) -> CheckOutcome:
+        if not self._is_linux:
+            return self._not_linux()
+        iface = self._settings.can_interface
+        if not self._net_path.exists():
+            return CheckOutcome.fail(
+                f"CAN interface {iface} does not exist",
+                error=f"/sys/class/net/{iface} not found",
+                hint=(
+                    "The adapter is not attached or its SocketCAN driver is not loaded. "
+                    f"Check `ip link show` and see {WSL_DOC}."
+                ),
+            )
+        link_type = _read(self._net_path / "type")
+        if link_type != ARPHRD_CAN:
+            return CheckOutcome.fail(
+                f"{iface} exists but is not a CAN interface", error=f"link type {link_type}, expected {ARPHRD_CAN}",
+            )
+        return CheckOutcome.ok(f"CAN interface {iface} is present", interface=iface)
+
+    async def check_can_state(self) -> CheckOutcome:
+        if not self._is_linux:
+            return self._not_linux()
+        iface = self._settings.can_interface
+        try:
+            result = await self._run(
+                [IP, "-details", "-json", "link", "show", "dev", iface], timeout=self._settings.command_timeout_s,
+            )
+        except ExecutableNotFound as exc:
+            return CheckOutcome.unknown(
+                f"Cannot read the state of {iface}: the `ip` tool is not installed",
+                error=str(exc), hint="sudo apt install -y iproute2",
+            )
+        if result.timed_out:
+            return CheckOutcome.fail(f"`ip link show` timed out reading {iface}", error="timeout")
+        try:
+            link = json.loads(result.stdout)[0] if result.stdout.strip() else None
+        except (json.JSONDecodeError, IndexError, KeyError):
+            link = None
+        if not isinstance(link, dict):
+            return CheckOutcome.fail(
+                f"Could not read the state of {iface}",
+                error=_tail(result.stderr) or f"ip exited with {result.exit_code} and no usable output",
+            )
+
+        flags = link.get("flags") or []
+        info = link.get("linkinfo") or {}
+        data = info.get("info_data") or {}
+        can_state = data.get("state")
+        details = {
+            "operstate": link.get("operstate"),
+            "kind": info.get("info_kind"),
+            "state": can_state,
+            "fd": "FD" in (data.get("ctrlmode") or []),
+            "bitrate": (data.get("bittiming") or {}).get("bitrate"),
+            "data_bitrate": (data.get("data_bittiming") or {}).get("bitrate"),
+            "restart_ms": data.get("restart_ms"),
+        }
+        configure_hint = f"Configure and bring the interface up: `openarm-can-cli -i {iface} can_configure`."
+
+        if "UP" not in flags:
+            return CheckOutcome.fail(f"{iface} is administratively down", hint=configure_hint, **details)
+        if can_state in ("BUS-OFF", "STOPPED"):
+            return CheckOutcome.fail(
+                f"{iface} is in CAN state {can_state}",
+                hint=(
+                    "Power off, check wiring and termination resistors, then restore the interface: "
+                    f"`openarm-can-cli -i {iface} can_configure`."
+                ),
+                **details,
+            )
+        if "LOWER_UP" not in flags:
+            return CheckOutcome.fail(
+                f"{iface} is up but has no carrier (bus-off or adapter unplugged)", hint=configure_hint, **details,
+            )
+        summary = f"{iface} is up"
+        if can_state:
+            summary += f" (CAN state {can_state}"
+            if details["bitrate"]:
+                summary += f", {details['bitrate']} bps"
+                if details["fd"] and details["data_bitrate"]:
+                    summary += f" / {details['data_bitrate']} bps FD"
+            summary += ")"
+        return CheckOutcome.ok(summary, **details)
+
+    # -- motors ---------------------------------------------------------
+
+    async def probe_motors(self) -> MotorProbe:
+        """Read motor registers with `show_param` (no torque, no writes).
+
+        A full `discover` baudrate scan is deliberately not run here: it
+        reconfigures the CAN interface with sudo and is an operator action.
+        """
+        expected = list(self._settings.expected_motor_ids)
+
+        def both(outcome: CheckOutcome) -> MotorProbe:
+            return MotorProbe(discovery=outcome, communication=outcome)
+
+        if not self._is_linux:
+            return both(self._not_linux())
+        if not self._settings.active_probes:
+            return both(CheckOutcome.unknown(
+                "Motor probing is disabled (MIRALITY_ACTIVE_PROBES=false); motor communication is not verified",
+            ))
+        iface = self._settings.can_interface
+        try:
+            result = await self._run([CAN_CLI, "-i", iface, "show_param"], timeout=SHOW_PARAM_TIMEOUT_S)
+        except ExecutableNotFound as exc:
+            return both(CheckOutcome.unknown(
+                "Cannot verify motors: openarm-can-cli is not installed",
+                error=str(exc),
+                hint="sudo add-apt-repository -y ppa:openarm/main && sudo apt install -y openarm-can-utils",
+            ))
+        if result.timed_out:
+            return both(CheckOutcome.fail(
+                f"openarm-can-cli show_param did not finish within {SHOW_PARAM_TIMEOUT_S:.0f} s", error="timeout",
+            ))
+        if result.exit_code != 0:
+            return both(CheckOutcome.fail(
+                "openarm-can-cli show_param failed",
+                error=_tail(result.stderr) or f"exit code {result.exit_code}",
+                hint=f"Check that {iface} is configured for CAN-FD: `openarm-can-cli -i {iface} can_configure`.",
+            ))
+
+        parsed = parse_show_param(result.stdout)
+        if not any(motor_id in parsed for motor_id in expected):
+            return both(CheckOutcome.fail(
+                "openarm-can-cli show_param produced no recognisable motor report",
+                error=_tail(result.stdout) or "empty output",
+            ))
+
+        motors = []
+        for motor_id in expected:
+            responded = bool(parsed.get(motor_id, {}).get("responded"))
+            motors.append(MotorReading(
+                id=motor_id, detected=responded, responding=responded,
+                fault=None if responded else "No response to register query",
+            ))
+        responding = [m.id for m in motors if m.responding]
+        missing = [m.id for m in motors if not m.responding]
+        modes = {motor_id: parsed[motor_id]["control_mode"] for motor_id in responding}
+        no_response_hint = (
+            "Check motor power, CAN wiring (J4-J8 harness wears first), termination resistors and motor IDs. "
+            f"A baudrate mismatch can be found with `openarm-can-cli -i {iface} discover` (operator action)."
+        )
+
+        if missing:
+            discovery = CheckOutcome.fail(
+                f"{len(responding)}/{len(expected)} expected motors found; no answer from IDs {missing}",
+                hint=no_response_hint, detected_ids=responding, missing_ids=missing,
+            )
+            communication = CheckOutcome.fail(
+                f"{len(responding)}/{len(expected)} motors answered a register query",
+                hint=no_response_hint, responding_ids=responding, silent_ids=missing,
+            )
+        else:
+            discovery = CheckOutcome.ok(
+                f"All {len(expected)} expected motors found (IDs {expected[0]}-{expected[-1]})", detected_ids=responding,
+            )
+            communication = CheckOutcome.ok(
+                f"All {len(expected)} motors answered a register query", responding_ids=responding, control_modes=modes,
+            )
+        return MotorProbe(discovery=discovery, communication=communication, motors=motors)
+
+    # -- leader (KER) ---------------------------------------------------
+
+    async def check_leader_device(self) -> CheckOutcome:
+        if not self._is_linux:
+            return self._not_linux()
+        hint = (
+            "Connect the KER by USB-C, attach it to WSL with usbipd, and install the udev rule "
+            '`SUBSYSTEM=="usb", ATTRS{idVendor}=="303a", MODE="0666"`.'
+        )
+        devices = self._usb_devices()
+        if devices is None:
+            return CheckOutcome.fail(
+                "No USB bus is visible to Linux, so the KER cannot be attached",
+                error="/sys/bus/usb/devices does not exist", hint=hint,
+            )
+        m5 = [device for device in devices if device.vendor == KER_USB_VENDOR]
+        for device in m5:
+            if device.product == KER_USB_PRODUCT:
+                return CheckOutcome.ok(
+                    f"KER USB device {device.usb_id} is attached", usb_id=device.usb_id, product=device.name,
+                )
+        if m5:
+            return CheckOutcome.fail(
+                f"An M5Stack device ({m5[0].usb_id}) is attached but it is not in KER USB vendor mode "
+                f"(expected {KER_USB_VENDOR}:{KER_USB_PRODUCT})",
+                hint="Press RST once on the M5Stack to leave flashing mode.",
+            )
+        return CheckOutcome.fail(f"KER USB device {KER_USB_VENDOR}:{KER_USB_PRODUCT} is not attached", hint=hint)
+
+    async def probe_leader_streaming(self) -> CheckOutcome:
+        if not self._is_linux:
+            return self._not_linux()
+        if not self._settings.active_probes:
+            return CheckOutcome.unknown(
+                "KER stream probing is disabled (MIRALITY_ACTIVE_PROBES=false); streaming is not verified",
+            )
+        try:
+            result = await self._run([KER_CLI, "stream"], timeout=KER_STREAM_WINDOW_S, interrupt_on_timeout=True)
+        except ExecutableNotFound as exc:
+            return CheckOutcome.unknown(
+                "Cannot verify KER streaming: openarm-ker-cli is not installed",
+                error=str(exc), hint="uv pip install openarm_ker",
+            )
+
+        frames = [m for line in result.stdout.splitlines() if (m := _KER_STREAM_RE.match(line.strip()))]
+        if frames and int(frames[-1]["recv"]) > 0:
+            last = frames[-1]
+            channels = len([a for a in last["angles"].split(",") if a.strip()])
+            return CheckOutcome.ok(
+                f"KER is streaming encoder data ({last['rate']} Hz, {channels} channels)",
+                rate_hz=float(last["rate"]), received=int(last["recv"]), lost=int(last["lost"]),
+                checksum_errors=int(last["badsum"]), channels=channels,
+            )
+        if not result.timed_out and result.exit_code not in (0, None):
+            return CheckOutcome.fail(
+                "openarm-ker-cli could not open the KER stream",
+                error=_tail(result.stderr) or f"exit code {result.exit_code}",
+                hint="Another program may be using the KER, or the udev rule for vendor 303a is missing.",
+            )
+        return CheckOutcome.fail(
+            f"No encoder frames received from the KER within {KER_STREAM_WINDOW_S:.0f} s",
+            error=_tail(result.stderr) or None,
+            hint="Press the green button on the KER display to start streaming and check the encoder daisy chain.",
+        )
+
+    # -- cameras --------------------------------------------------------
+
+    async def check_camera(self, side: CameraSide) -> CheckOutcome:
+        if not self._is_linux:
+            return self._not_linux()
+        configured = (
+            self._settings.camera_right_device if side == "right" else self._settings.camera_left_device
+        )
+        variable = f"CAMERA_{side.upper()}_DEVICE"
+        path = self._dev / configured.removeprefix("/dev/")
+        if not path.exists():
+            video_nodes = len(list(self._dev.glob("video*")))
+            return CheckOutcome.fail(
+                f"{side.capitalize()} camera device {configured} not found ({video_nodes} video device(s) present)",
+                hint=(
+                    "Attach the Arducam to WSL with usbipd and create the udev symlink from the OpenArm camera "
+                    f"setup, or point {variable} at the right /dev/video* node."
+                ),
+                video_devices=video_nodes,
+            )
+        if self._require_char_device and not stat.S_ISCHR(path.stat().st_mode):
+            return CheckOutcome.fail(f"{configured} exists but is not a video device node")
+        return CheckOutcome.ok(
+            f"{side.capitalize()} camera device node {configured} is present (frame capture not verified)",
+            device=configured,
+        )
+
+    # -- readiness ------------------------------------------------------
+
+    async def readiness(self) -> Readiness:
+        # Calibration and torque state cannot be read without a verified,
+        # read-only method on real hardware yet. Unknown, never assumed.
+        return Readiness(calibrated=None, enabled=None)

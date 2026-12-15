@@ -15,3 +15,12 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
 
 <!-- END:nextjs-agent-upgrade -->
+
+## Mirality Core backend (`backend/`)
+
+- Python 3.12 / FastAPI service, runs inside WSL2 Ubuntu 22.04 with `uv`; see `backend/README.md`.
+- Start: `cd backend; wsl -d Ubuntu-22.04 -- bash -lc "./run.sh serve"` (port 8765, simulation mode by default).
+- Tests: `cd backend; wsl -d Ubuntu-22.04 -- bash -lc "./run.sh test"`. Frontend checks: `npm run lint`, `npx tsc --noEmit`, `npm run build`.
+- `$` inside a `wsl -- bash -lc '...'` string is expanded by the outer WSL shell; pipe a script with `bash -s` instead.
+- Hardware monitoring must stay read-only. `openarm-can-cli monitor` and `diagnose` enable motor torque; `discover` and `can_configure` reconfigure the CAN interface. None may run automatically.
+- Frontend talks to the backend only through `lib/mirality-api.ts` and `lib/hardware-store.ts`.

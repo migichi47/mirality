@@ -1,5 +1,6 @@
 "use client";
 
+import { indicatorState, useHardware } from "@/components/hardware/use-hardware";
 import { MiralityLogo } from "@/components/mirality-logo";
 import { RobotConnectionStatus } from "@/components/robot-connection-status";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -11,6 +12,8 @@ type FloatingHeaderProps = {
 };
 
 export function FloatingHeader({ onOpenMenu }: FloatingHeaderProps) {
+  const hardware = useHardware();
+
   return (
     <header className="dark flex h-16 shrink-0 items-center justify-between gap-3 rounded-2xl border border-border bg-surface px-4 shadow-sm sm:px-5">
       <div className="flex min-w-0 items-center gap-2">
@@ -32,7 +35,10 @@ export function FloatingHeader({ onOpenMenu }: FloatingHeaderProps) {
       </div>
 
       <div className="flex items-center gap-2 sm:gap-3">
-        <RobotConnectionStatus status="disconnected" />
+        <RobotConnectionStatus
+          status={indicatorState(hardware)}
+          simulated={hardware.status?.simulated ?? false}
+        />
         <ThemeToggle />
         <Link
           href="/login"
