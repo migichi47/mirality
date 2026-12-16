@@ -9,8 +9,8 @@ import {
   Network,
   Settings,
   SlidersHorizontal,
-  Smartphone,
   Sparkles,
+  Watch,
   type LucideIcon,
 } from "lucide-react";
 
@@ -39,9 +39,9 @@ export const NAV_ITEMS: NavItem[] = [
   {
     label: "Leader Devices",
     href: "/leader-devices",
-    icon: Smartphone,
+    icon: Watch,
     description:
-      "Pair phones and manage leader devices that command the robot.",
+      "Monitor the KER leader arm and its connection state.",
   },
   {
     label: "Simulation",

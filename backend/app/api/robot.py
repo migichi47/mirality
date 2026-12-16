@@ -8,6 +8,7 @@ extra.
 from fastapi import APIRouter, Depends
 
 from app.api.deps import get_manager
+from app.schemas.hardware import HardwareDiagnostics
 from app.schemas.robot import (
     CameraTelemetry,
     CanTelemetry,
@@ -25,7 +26,8 @@ async def _frame(manager: HardwareManager) -> RobotTelemetry:
     return latest if latest is not None else await manager.telemetry.build_frame()
 
 
-@router.get("/state", response_model=RobotStateResponse, summary="Structured robot state summary")
+@router.get("/state", response_model=RobotStateResponse, summary="Structured robot state summary", include_in_schema=False)
+@router.get("/status", response_model=RobotStateResponse, summary="Structured robot status summary")
 async def robot_state(manager: HardwareManager = Depends(get_manager)) -> RobotStateResponse:
     frame = await _frame(manager)
     snap = manager.snapshot
@@ -34,6 +36,9 @@ async def robot_state(manager: HardwareManager = Depends(get_manager)) -> RobotS
         simulated=frame.simulated,
         provider=frame.provider,
         source=frame.source,
+        measurement_state=frame.measurement_state,
+        measurement_error=frame.measurement_error,
+        last_measured_at=frame.last_measured_at,
         connection=frame.connection,
         operational=frame.operational,
         calibration_state=frame.calibration_state,
@@ -50,6 +55,15 @@ async def robot_state(manager: HardwareManager = Depends(get_manager)) -> RobotS
 @router.get("/telemetry", response_model=RobotTelemetry, summary="Full robot telemetry frame")
 async def robot_telemetry(manager: HardwareManager = Depends(get_manager)) -> RobotTelemetry:
     return await _frame(manager)
+
+
+@router.get(
+    "/diagnostics",
+    response_model=HardwareDiagnostics,
+    summary="Robot hardware diagnostics snapshot (same shared snapshot as /api/hardware/diagnostics)",
+)
+async def robot_diagnostics(manager: HardwareManager = Depends(get_manager)) -> HardwareDiagnostics:
+    return manager.snapshot.diagnostics
 
 
 @router.get("/motors", response_model=list[MotorTelemetry], summary="Per-motor telemetry")

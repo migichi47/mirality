@@ -55,6 +55,8 @@ class Settings(BaseModel):
     expected_motor_ids: tuple[int, ...] = EXPECTED_MOTOR_IDS
     telemetry_hz: float = Field(default=10.0, ge=1.0, le=60.0)
     sim_max_joint_speed: float = Field(default=1.0, gt=0, le=10.0)
+    physical_can_active_refresh: bool = True
+    physical_can_stale_after_s: float = Field(default=1.0, gt=0.1, le=60.0)
 
     @field_validator("robot")
     @classmethod
@@ -163,9 +165,12 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     take("CAN_ADAPTER_USB_ID", "can_adapter_usb_id")
     take("MIRALITY_TELEMETRY_HZ", "telemetry_hz")
     take("MIRALITY_SIM_MAX_JOINT_SPEED", "sim_max_joint_speed")
+    take("MIRALITY_PHYSICAL_CAN_STALE_AFTER", "physical_can_stale_after_s")
 
     if (raw := env.get("MIRALITY_ACTIVE_PROBES")) is not None and raw.strip():
         values["active_probes"] = _parse_bool("MIRALITY_ACTIVE_PROBES", raw)
+    if (raw := env.get("MIRALITY_PHYSICAL_CAN_REFRESH")) is not None and raw.strip():
+        values["physical_can_active_refresh"] = _parse_bool("MIRALITY_PHYSICAL_CAN_REFRESH", raw)
     if (raw := env.get("MIRALITY_CORS_ORIGINS")) is not None and raw.strip():
         values["cors_origins"] = tuple(o.strip().rstrip("/") for o in raw.split(",") if o.strip())
 

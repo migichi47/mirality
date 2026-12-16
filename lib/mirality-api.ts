@@ -37,6 +37,14 @@ export type CalibrationState =
 
 export type TelemetrySource = "simulated" | "physical" | "unavailable";
 
+export type MeasurementState =
+  | "not_checked"
+  | "connecting"
+  | "available"
+  | "stale"
+  | "unavailable"
+  | "error";
+
 export type HealthResponse = {
   status: string;
   service: string;
@@ -187,6 +195,10 @@ export type RobotTelemetry = {
   provider: string;
   source: TelemetrySource;
   captured_at: string;
+  measurement_state: MeasurementState;
+  measurement_error: string | null;
+  last_measured_at: string | null;
+  stale_after_s: number;
   connection: ConnectionState;
   operational: OperationalState;
   calibration_state: CalibrationState;
@@ -210,6 +222,9 @@ export type RobotStateResponse = {
   simulated: boolean;
   provider: string;
   source: TelemetrySource;
+  measurement_state: MeasurementState;
+  measurement_error: string | null;
+  last_measured_at: string | null;
   connection: ConnectionState;
   operational: OperationalState;
   calibration_state: CalibrationState;
@@ -389,7 +404,7 @@ export type SimCommandAction = "start" | "pause" | "resume" | "reset" | "stop";
 
 // -- leaders ---------------------------------------------------------------
 
-export type LeaderKind = "phone" | "ker";
+export type LeaderKind = "ker";
 
 export type LeaderInfo = {
   id: string;
@@ -406,28 +421,6 @@ export type LeaderInfo = {
   session_expires_at: string | null;
   revoked: boolean;
   details: Record<string, unknown>;
-};
-
-export type AddressCandidate = {
-  address: string;
-  interface: string | null;
-  source: string;
-  note: string | null;
-};
-
-export type PairingOffer = {
-  offer_id: string;
-  code: string;
-  expires_at: string;
-  expires_in_s: number;
-  pairing_payload: string;
-  address_candidates: AddressCandidate[];
-};
-
-export type NetworkAddresses = {
-  candidates: AddressCandidate[];
-  host: string;
-  port: number;
 };
 
 const REQUEST_TIMEOUT_MS = 5000;
@@ -468,7 +461,9 @@ export function hardwareSocketUrl(): string {
 }
 
 export const fetchRobotState = () => request<RobotStateResponse>("/api/robot/state");
+export const fetchRobotStatus = () => request<RobotStateResponse>("/api/robot/status");
 export const fetchRobotTelemetry = () => request<RobotTelemetry>("/api/robot/telemetry");
+export const fetchRobotDiagnostics = () => request<HardwareDiagnostics>("/api/robot/diagnostics");
 export const fetchSimulationStatus = () => request<SimulationStatus>("/api/simulation/status");
 
 const post = <T>(path: string, body: unknown) =>
@@ -490,21 +485,6 @@ export const sendSimAction = (name: "lift" | "home") =>
 // -- leaders ---------------------------------------------------------------
 
 export const fetchLeaders = () => request<{ leaders: LeaderInfo[] }>("/api/leaders");
-
-/** Create a short-lived, single-use pairing code (dashboard side). */
-export const createPairingOffer = () =>
-  post<PairingOffer>("/api/leaders/phone/offers", {});
-
-/** Revoke a paired phone: drops its connection and invalidates its token. */
-export const revokePhoneLeader = (leaderId: string) =>
-  request<{ ok: boolean }>(`/api/leaders/phone/${leaderId}`, { method: "DELETE" });
-
-/** Drop a phone's live control socket without unpairing it. */
-export const disconnectPhoneLeader = (leaderId: string) =>
-  post<{ ok: boolean }>(`/api/leaders/phone/${leaderId}/disconnect`, {});
-
-export const fetchNetworkAddresses = () =>
-  request<NetworkAddresses>("/api/leaders/network/addresses");
 
 export function telemetrySocketUrl(): string {
   return `${API_BASE_URL.replace(/^http/, "ws")}/ws/telemetry`;

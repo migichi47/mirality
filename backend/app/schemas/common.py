@@ -55,6 +55,17 @@ class TelemetrySource(StrEnum):
     UNAVAILABLE = "unavailable"
 
 
+class MeasurementState(StrEnum):
+    """Freshness/availability of measured telemetry, independent of connection."""
+
+    NOT_CHECKED = "not_checked"
+    CONNECTING = "connecting"
+    AVAILABLE = "available"
+    STALE = "stale"
+    UNAVAILABLE = "unavailable"
+    ERROR = "error"
+
+
 class HealthResponse(BaseModel):
     status: str
     service: str

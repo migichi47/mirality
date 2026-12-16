@@ -18,6 +18,7 @@ robot, or change motor/interface configuration.
             enable, set_zero, write_param, change_id, change_baud, clear_error.
 """
 
+import asyncio
 import json
 import re
 import stat
@@ -38,8 +39,9 @@ from app.hardware.base import (
     Readiness,
     TelemetrySnapshot,
 )
+from app.hardware.physical_can import CanObservation, ReadOnlyCanObserver
 from app.ker.parser import parse_stream_line
-from app.schemas.common import TelemetrySource
+from app.schemas.common import MeasurementState, TelemetrySource
 from app.services.process_manager import CommandResult, ExecutableNotFound
 
 IP = "ip"
@@ -133,6 +135,7 @@ class OpenArmHardwareProvider(HardwareProvider):
         platform: str = sys.platform,
         require_char_device: bool = True,
         ker_stream_observer: Callable[[], CheckOutcome | None] | None = None,
+        can_observer: ReadOnlyCanObserver | None = None,
     ) -> None:
         self._settings = settings
         self._runner = runner
@@ -144,8 +147,83 @@ class OpenArmHardwareProvider(HardwareProvider):
         # device; the observer reports its state so the periodic probe does
         # not launch a second, conflicting stream process.
         self._ker_stream_observer = ker_stream_observer
+        self._can_observer = can_observer or ReadOnlyCanObserver(
+            settings.can_interface,
+            active_refresh=settings.physical_can_active_refresh,
+            sysfs_root=sysfs_root,
+        )
+        # read_telemetry() is called by one publisher loop, but REST startup
+        # paths can overlap with it. Serialize access to the single CAN socket.
+        self._telemetry_lock = asyncio.Lock()
         self._last_motors: list[MotorReading] = []
         self._last_motor_probe_at: datetime | None = None
+
+    async def _poll_can_observer(self) -> CanObservation:
+        if self._is_linux:
+            async with self._telemetry_lock:
+                await asyncio.to_thread(self._can_observer.poll)
+        return self._can_observer.snapshot()
+
+    @staticmethod
+    def _axis_fresh(axis_feedback_at: datetime | None, now: datetime, stale_after_s: float) -> bool:
+        return axis_feedback_at is not None and (now - axis_feedback_at).total_seconds() <= stale_after_s
+
+    def _probe_from_can_observer(self, observation: CanObservation) -> MotorProbe | None:
+        """Build motor communication checks from state feedback when available.
+
+        Once the observer has evidence on the bus it owns motor communication
+        probing, so the provider does not launch a second CLI reader. Without
+        any state response the legacy one-shot register query remains a useful
+        fallback diagnostic.
+        """
+        if not any(axis.frames for axis in observation.axes.values()):
+            return None
+        expected = list(self._settings.expected_motor_ids)
+        now = datetime.now(timezone.utc)
+        motors: list[MotorReading] = []
+        for motor_id in expected:
+            axis = observation.axes.get(motor_id)
+            fresh = axis is not None and self._axis_fresh(
+                axis.last_feedback_at, now, self._settings.physical_can_stale_after_s
+            )
+            motors.append(MotorReading(
+                id=motor_id,
+                detected=axis is not None and axis.frames > 0,
+                responding=fresh,
+                enabled=axis.enabled if axis else None,
+                position_rad=axis.position_rad if axis else None,
+                velocity_rad_s=axis.velocity_rad_s if axis else None,
+                torque_nm=axis.torque_nm if axis else None,
+                temperature_mos_c=axis.temperature_mos_c if axis else None,
+                temperature_rotor_c=axis.temperature_rotor_c if axis else None,
+                fault=axis.fault if axis else None,
+            ))
+        responding = [m.id for m in motors if m.responding]
+        silent = [m.id for m in motors if not m.responding]
+        details = {
+            "method": "read-only CAN state feedback",
+            "refresh_requests": observation.refresh_requests,
+            "active_refresh": observation.active_refresh,
+        }
+        if silent:
+            discovery = CheckOutcome.fail(
+                f"{len(responding)}/{len(expected)} expected motors are reporting fresh state; silent IDs {silent}",
+                detected_ids=responding, missing_ids=silent, **details,
+            )
+            communication = CheckOutcome.fail(
+                f"{len(responding)}/{len(expected)} motors returned fresh state frames",
+                responding_ids=responding, silent_ids=silent, error=observation.error, **details,
+            )
+        else:
+            discovery = CheckOutcome.ok(
+                f"All {len(expected)} expected motors are reporting state", detected_ids=responding, **details,
+            )
+            communication = CheckOutcome.ok(
+                f"All {len(expected)} motors returned fresh read-only state frames", responding_ids=responding, **details,
+            )
+        self._last_motors = motors
+        self._last_motor_probe_at = now
+        return MotorProbe(discovery=discovery, communication=communication, motors=motors)
 
     # -- helpers --------------------------------------------------------
 
@@ -336,6 +414,11 @@ class OpenArmHardwareProvider(HardwareProvider):
             return both(CheckOutcome.unknown(
                 "Motor probing is disabled (MIRALITY_ACTIVE_PROBES=false); motor communication is not verified",
             ))
+
+        observer_probe = self._probe_from_can_observer(await self._poll_can_observer())
+        if observer_probe is not None:
+            return observer_probe
+
         iface = self._settings.can_interface
         try:
             result = await self._run([CAN_CLI, "-i", iface, "show_param"], timeout=SHOW_PARAM_TIMEOUT_S)
@@ -496,30 +579,88 @@ class OpenArmHardwareProvider(HardwareProvider):
     # -- readiness ------------------------------------------------------
 
     async def readiness(self) -> Readiness:
-        # Calibration and torque state cannot be read without a verified,
-        # read-only method on real hardware yet. Unknown, never assumed.
-        return Readiness(calibrated=None, enabled=None)
+        # Torque/armed state is readable from the motor status nibble once a
+        # state frame has arrived. It remains unknown before any measurement;
+        # calibration still has no verified read-only source.
+        now = datetime.now(timezone.utc)
+        enabled_values = []
+        for motor_id in self._settings.expected_motor_ids:
+            axis = self._can_observer.snapshot().axes.get(motor_id)
+            if axis and self._axis_fresh(
+                axis.last_feedback_at, now, self._settings.physical_can_stale_after_s
+            ):
+                enabled_values.append(axis.enabled)
+        if not enabled_values or any(value is None for value in enabled_values):
+            enabled = None
+        else:
+            enabled = any(enabled_values)
+        return Readiness(calibrated=None, enabled=enabled)
 
     # -- telemetry --------------------------------------------------------
 
     async def read_telemetry(self) -> TelemetrySnapshot:
-        """Physical telemetry limited to what was actually probed.
+        """Read actual physical state through the single read-only CAN observer.
 
-        Motors answer register queries only during the rate-limited probe;
-        positions/velocities are not readable without enabling torque (the
-        monitor/diagnose commands do that, so they stay off), so those fields
-        stay None rather than being invented.
+        Values are copied only from decoded STATE response frames. Before the
+        first response every measurement is None; after a dropout the last
+        measured values remain attached to their original ``last_feedback_at``
+        timestamp and freshness is represented separately.
         """
+        observation = await self._poll_can_observer()
         now = datetime.now(timezone.utc)
-        motors = {m.id: m for m in self._last_motors}
-        feedback = {
-            m.id: self._last_motor_probe_at
-            for m in self._last_motors
-            if m.responding and self._last_motor_probe_at is not None
-        }
+        motors: dict[int, MotorReading] = {}
+        feedback: dict[int, datetime] = {}
+        fresh_count = 0
+        measured_count = 0
+
+        for motor_id in self._settings.expected_motor_ids:
+            axis = observation.axes.get(motor_id)
+            if axis is None or axis.frames == 0:
+                motors[motor_id] = MotorReading(id=motor_id, detected=False, responding=False)
+                continue
+            assert axis.last_feedback_at is not None
+            fresh = self._axis_fresh(
+                axis.last_feedback_at, now, self._settings.physical_can_stale_after_s
+            )
+            measured_count += 1
+            fresh_count += int(fresh)
+            feedback[motor_id] = axis.last_feedback_at
+            motors[motor_id] = MotorReading(
+                id=motor_id,
+                detected=True,
+                responding=fresh,
+                enabled=axis.enabled,
+                position_rad=axis.position_rad,
+                velocity_rad_s=axis.velocity_rad_s,
+                acceleration_rad_s2=None,  # not present in the Damiao STATE frame
+                torque_nm=axis.torque_nm,
+                control=None,  # no controller owns commands in this milestone
+                temperature_mos_c=axis.temperature_mos_c,
+                temperature_rotor_c=axis.temperature_rotor_c,
+                fault=axis.fault,
+            )
+
+        if measured_count == 0:
+            if observation.error:
+                measurement_state = MeasurementState.ERROR
+            elif observation.state == "disabled":
+                measurement_state = MeasurementState.UNAVAILABLE
+            else:
+                measurement_state = MeasurementState.CONNECTING
+        elif fresh_count == 0:
+            measurement_state = MeasurementState.STALE
+        else:
+            measurement_state = MeasurementState.AVAILABLE
+
         return TelemetrySnapshot(
             source=TelemetrySource.PHYSICAL,
             captured_at=now,
             motors=motors,
             motor_feedback_at=feedback,
+            measurement_state=measurement_state,
+            measurement_error=observation.error,
+            stale_after_s=self._settings.physical_can_stale_after_s,
         )
+
+    async def aclose(self) -> None:
+        await asyncio.to_thread(self._can_observer.close)

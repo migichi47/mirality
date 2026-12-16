@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 
-from app.schemas.common import CheckStatus, ConnectionState, TelemetrySource
+from app.schemas.common import CheckStatus, ConnectionState, MeasurementState, TelemetrySource
 from app.schemas.robot import SimCommandAction, SimulationStatus
 
 CameraSide = Literal["right", "left"]
@@ -85,6 +85,9 @@ class TelemetrySnapshot:
     contacts: int | None = None
     gripper_open_fraction: float | None = None
     ee_position: tuple[float, float, float] | None = None
+    measurement_state: MeasurementState | None = None
+    measurement_error: str | None = None
+    stale_after_s: float = 1.0
 
 
 class HardwareProvider(ABC):

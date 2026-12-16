@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.hardware.base import JOINT_NAMES, HardwareProvider
-from app.schemas.common import CheckStatus, TelemetrySource
+from app.schemas.common import CheckStatus, MeasurementState, TelemetrySource
 from app.schemas.robot import (
     CameraTelemetry,
     CanTelemetry,
@@ -154,17 +154,26 @@ class TelemetryService:
                 ))
                 continue
             base = reading if reading is not None else None
+            measured_position = base.position_rad if base else diag.position_rad
+            commanded_position = base.control if base else diag.control
+            position_error = (
+                commanded_position - measured_position
+                if commanded_position is not None and measured_position is not None
+                else None
+            )
             motors.append(MotorTelemetry(
                 id=motor_id,
                 joint=JOINT_NAMES.get(motor_id, f"ID {motor_id}"),
                 detected=(base.detected if base else diag.detected),
                 responding=(base.responding if base else diag.responding),
                 enabled=(base.enabled if base else diag.enabled),
-                position_rad=(base.position_rad if base else diag.position_rad),
+                position_rad=measured_position,
                 velocity_rad_s=(base.velocity_rad_s if base else diag.velocity_rad_s),
                 acceleration_rad_s2=(base.acceleration_rad_s2 if base else diag.acceleration_rad_s2),
                 torque_nm=(base.torque_nm if base else diag.torque_nm),
-                control=(base.control if base else diag.control),
+                control=commanded_position,
+                commanded_position_rad=commanded_position,
+                position_error_rad=position_error,
                 temperature_mos_c=(base.temperature_mos_c if base else diag.temperature_mos_c),
                 temperature_rotor_c=(base.temperature_rotor_c if base else diag.temperature_rotor_c),
                 fault=(base.fault if base else diag.fault),
@@ -172,12 +181,27 @@ class TelemetryService:
                 source=(source if base is not None else (diag.source if diag else TelemetrySource.UNAVAILABLE)),
             ))
 
+        feedback_times = [value for value in ts.motor_feedback_at.values() if value is not None]
+        last_measured_at = max(feedback_times) if feedback_times else None
+        if ts.measurement_state is not None:
+            measurement_state = ts.measurement_state
+        elif last_measured_at is None:
+            measurement_state = MeasurementState.UNAVAILABLE
+        elif (now - last_measured_at).total_seconds() > ts.stale_after_s:
+            measurement_state = MeasurementState.STALE
+        else:
+            measurement_state = MeasurementState.AVAILABLE
+
         return RobotTelemetry(
             mode=status.mode,
             simulated=status.simulated,
             provider=status.provider,
             source=source,
             captured_at=now,
+            measurement_state=measurement_state,
+            measurement_error=ts.measurement_error,
+            last_measured_at=last_measured_at,
+            stale_after_s=ts.stale_after_s,
             connection=status.robot.connection,
             operational=status.robot.operational,
             calibration_state=status.robot.calibration_state,

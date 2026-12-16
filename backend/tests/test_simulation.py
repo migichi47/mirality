@@ -43,7 +43,11 @@ def test_engine_loads_real_model(engine):
     assert len(engine.limits) == 8
     j1 = engine.limits[0]
     assert j1.joint == "J1" and j1.min < j1.max
+    deadline = time.monotonic() + 2.0
     snap = engine.snapshot()
+    while snap.sim_time_s == 0 and time.monotonic() < deadline:
+        time.sleep(0.01)
+        snap = engine.snapshot()
     assert snap.positions is not None and len(snap.positions) == 8
     assert snap.sim_time_s is not None and snap.sim_time_s > 0
     # home keyframe: J4 bent 90 degrees

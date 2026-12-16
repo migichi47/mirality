@@ -1,5 +1,7 @@
 """Robot state + telemetry API and WebSocket tests."""
 
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -25,9 +27,14 @@ def test_robot_state_fields(sim_settings):
 def test_robot_telemetry_motors(sim_settings):
     with TestClient(create_app(sim_settings)) as client:
         client.post("/api/hardware/refresh")
-        res = client.get("/api/robot/telemetry")
-        assert res.status_code == 200
-        body = res.json()
+        deadline = time.monotonic() + 2.0
+        while True:
+            res = client.get("/api/robot/telemetry")
+            assert res.status_code == 200
+            body = res.json()
+            if body["can"]["up"] is True or time.monotonic() >= deadline:
+                break
+            time.sleep(0.05)
         assert body["source"] == "simulated"
         assert body["simulated"] is True
         assert len(body["motors"]) == 8

@@ -1,15 +1,13 @@
 "use client";
 
 /**
- * Known leader devices: paired phones (connect state, target ownership,
- * disconnect/unpair) and the KER, which is listed read-only — it is managed
- * by its own API, not by this page.
+ * Known leader devices. The KER is listed read-only — it is managed by its
+ * own API and the controls on the dashboard, not by this page.
  */
 
 import { useLeaders } from "@/components/leaders/use-leaders";
-import { disconnectLeader, revokeLeader } from "@/lib/leader-store";
 import type { LeaderInfo } from "@/lib/mirality-api";
-import { Smartphone, Watch } from "lucide-react";
+import { Watch } from "lucide-react";
 
 function formatTime(iso: string | null): string {
   if (!iso) return "—";
@@ -17,9 +15,8 @@ function formatTime(iso: string | null): string {
   return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString();
 }
 
-function LeaderRow({ leader, busy }: { leader: LeaderInfo; busy: boolean }) {
+function LeaderRow({ leader }: { leader: LeaderInfo }) {
   const connected = leader.connection === "connected";
-  const isPhone = leader.kind === "phone";
 
   return (
     <li className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface-2/60 px-4 py-3">
@@ -28,11 +25,7 @@ function LeaderRow({ leader, busy }: { leader: LeaderInfo; busy: boolean }) {
           className={`size-2 shrink-0 rounded-full ${connected ? "bg-primary" : "bg-muted"}`}
           aria-hidden="true"
         />
-        {isPhone ? (
-          <Smartphone className="size-4 shrink-0 text-muted" aria-hidden="true" />
-        ) : (
-          <Watch className="size-4 shrink-0 text-muted" aria-hidden="true" />
-        )}
+        <Watch className="size-4 shrink-0 text-muted" aria-hidden="true" />
         <div className="min-w-0">
           <p className="truncate text-sm font-medium text-foreground">
             {leader.label}
@@ -41,48 +34,20 @@ function LeaderRow({ leader, busy }: { leader: LeaderInfo; busy: boolean }) {
                 CONTROLLING
               </span>
             )}
-            {leader.revoked && (
-              <span className="ml-2 rounded border border-red-500/50 px-1 font-mono text-[10px] font-semibold leading-4 text-red-500">
-                REVOKED
-              </span>
-            )}
           </p>
           <p className="font-mono text-[11px] text-muted">
             {connected ? "connected" : "offline"}
-            {leader.streaming ? " · streaming" : ""} · paired {formatTime(leader.paired_at)}
+            {leader.streaming ? " · streaming" : ""}
             {leader.last_seen_at ? ` · seen ${formatTime(leader.last_seen_at)}` : ""}
           </p>
         </div>
       </div>
-
-      {isPhone && !leader.revoked && (
-        <div className="flex shrink-0 gap-2">
-          {connected && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void disconnectLeader(leader.id)}
-              className="rounded-lg border border-border bg-surface px-2.5 py-1 text-xs font-semibold text-foreground transition-colors hover:bg-surface-2 disabled:opacity-50"
-            >
-              Disconnect
-            </button>
-          )}
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void revokeLeader(leader.id)}
-            className="rounded-lg border border-red-500/50 bg-red-500/10 px-2.5 py-1 text-xs font-semibold text-red-500 transition-colors hover:bg-red-500/20 disabled:opacity-50"
-          >
-            Unpair
-          </button>
-        </div>
-      )}
     </li>
   );
 }
 
 export function LeaderList() {
-  const { leaders, busy, error } = useLeaders();
+  const { leaders, error } = useLeaders();
 
   return (
     <section className="rounded-2xl border border-border bg-surface p-5">
@@ -94,12 +59,12 @@ export function LeaderList() {
       )}
       {leaders.length === 0 ? (
         <p className="mt-4 rounded-xl border border-dashed border-border bg-surface-2/60 px-4 py-6 text-center text-xs text-muted">
-          No leader devices are known yet. Pair a phone to get started.
+          No KER leader state is available yet.
         </p>
       ) : (
         <ul className="mt-4 space-y-2">
           {leaders.map((leader) => (
-            <LeaderRow key={leader.id} leader={leader} busy={busy} />
+            <LeaderRow key={leader.id} leader={leader} />
           ))}
         </ul>
       )}

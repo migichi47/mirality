@@ -221,10 +221,5 @@ def test_no_endpoint_can_start_processes_or_command_the_robot(client):
         ("post", "/api/ker/ping"),
         ("post", "/api/ker/stream/start"),
         ("post", "/api/ker/stream/stop"),
-        # Leader session management (phone pairing only — no robot commands).
-        ("post", "/api/leaders/phone/pair"),
-        ("post", "/api/leaders/phone/offers"),
-        ("post", "/api/leaders/phone/{leader_id}/disconnect"),
-        ("delete", "/api/leaders/phone/{leader_id}"),
     }
     assert client.get("/api/processes").json() == {"processes": []}

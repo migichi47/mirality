@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, field_validator
 from app.schemas.common import (
     CalibrationState,
     ConnectionState,
+    MeasurementState,
     Mode,
     OperationalState,
     TelemetrySource,
@@ -65,7 +66,12 @@ class MotorTelemetry(BaseModel):
     velocity_rad_s: float | None = None
     acceleration_rad_s2: float | None = None
     torque_nm: float | None = None
+    # Deprecated compatibility name for the controller target. New consumers
+    # should use commanded_position_rad; position_rad remains measured feedback.
     control: float | None = None
+    commanded_position_rad: float | None = None
+    # commanded_position_rad - position_rad, only when both are valid.
+    position_error_rad: float | None = None
     temperature_mos_c: float | None = None
     temperature_rotor_c: float | None = None
     fault: str | None = None
@@ -85,6 +91,10 @@ class RobotTelemetry(BaseModel):
     provider: str
     source: TelemetrySource
     captured_at: datetime
+    measurement_state: MeasurementState = MeasurementState.UNAVAILABLE
+    measurement_error: str | None = None
+    last_measured_at: datetime | None = None
+    stale_after_s: float = 1.0
     connection: ConnectionState
     operational: OperationalState
     calibration_state: CalibrationState
@@ -105,6 +115,9 @@ class RobotStateResponse(BaseModel):
     simulated: bool
     provider: str
     source: TelemetrySource
+    measurement_state: MeasurementState
+    measurement_error: str | None = None
+    last_measured_at: datetime | None = None
     connection: ConnectionState
     operational: OperationalState
     calibration_state: CalibrationState
