@@ -1,3 +1,4 @@
+import { DeviceReadinessOverview } from "@/components/devices/device-readiness-overview";
 import { HardwareDiagnostics } from "@/components/hardware/hardware-diagnostics";
 import { JointTelemetry } from "@/components/hardware/joint-telemetry";
 import { RobotConnectionCard } from "@/components/hardware/robot-connection-card";
@@ -30,6 +31,8 @@ export default function DashboardPage() {
       <PageHeader title="Dashboard" />
 
       <RobotConnectionCard />
+
+      <DeviceReadinessOverview />
 
       <KerDeviceCard />
 

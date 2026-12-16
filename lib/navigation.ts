@@ -30,12 +30,29 @@ export const NAV_ITEMS: NavItem[] = [
       "Fleet overview, robot status, and system health at a glance.",
   },
   {
+    label: "Device Setup",
+    href: "/device-setup",
+    icon: Settings,
+    description:
+      "Discover and verify KER, follower, CAN-FD, cameras, and controller readiness.",
+  },
+  {
     label: "Control Robot",
     href: "/control-robot",
     icon: Bot,
     description:
-      "Read-only robot visualization, measured telemetry, hardware status, and camera state.",
+      "Switch between MuJoCo simulation and measured physical OpenArm telemetry.",
   },
+  {
+    label: "LeRobot Record",
+    href: "/lerobot-record",
+    icon: Database,
+    description:
+      "Preview cameras and record synchronized LeRobot-compatible demonstrations.",
+  },
+];
+
+export const ADVANCED_NAV_ITEMS: NavItem[] = [
   {
     label: "Leader Devices",
     href: "/leader-devices",
@@ -108,8 +125,9 @@ export const NAV_ITEMS: NavItem[] = [
   },
 ];
 
+export const ALL_NAV_ITEMS = [...NAV_ITEMS, ...ADVANCED_NAV_ITEMS];
 export const DEFAULT_ROUTE = "/dashboard";
 
 export function getNavItem(href: string): NavItem | undefined {
-  return NAV_ITEMS.find((item) => item.href === href);
+  return ALL_NAV_ITEMS.find((item) => item.href === href);
 }

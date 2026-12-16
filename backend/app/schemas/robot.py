@@ -36,10 +36,17 @@ class CanTelemetry(BaseModel):
 
 class CameraTelemetry(BaseModel):
     side: str
+    id: str | None = None
+    name: str | None = None
+    role: str | None = None
     device: str | None = None
+    stable_id: str | None = None
     present: bool | None
     streaming: bool | None = None
     fps: float | None = None
+    width: int | None = None
+    height: int | None = None
+    frame_count: int | None = None
     last_frame_at: datetime | None = None
     error: str | None = None
     source: TelemetrySource = TelemetrySource.UNAVAILABLE

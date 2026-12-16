@@ -107,6 +107,7 @@ class ConnectionMonitor:
         self._operational: OperationalState = OperationalState.UNKNOWN
         self._calibration_state: CalibrationState = CalibrationState.UNKNOWN
         self._started = False
+        self._closed = False
         self._task: asyncio.Task | None = None
         self._cycle_lock = asyncio.Lock()
         self._updated = asyncio.Condition()
@@ -122,6 +123,7 @@ class ConnectionMonitor:
         if self._task is not None:
             return
         self._started = True
+        self._closed = False
         self._snapshot = self._build_snapshot()
         self._task = asyncio.create_task(self._loop(), name="hardware-monitor")
         log.info(
@@ -139,6 +141,9 @@ class ConnectionMonitor:
         except asyncio.CancelledError:
             pass
         self._task = None
+        self._closed = True
+        async with self._updated:
+            self._updated.notify_all()
         log.info("hardware monitor stopped")
 
     async def _loop(self) -> None:
@@ -153,7 +158,11 @@ class ConnectionMonitor:
 
     async def wait_for_update(self, after_version: int) -> Snapshot:
         async with self._updated:
-            await self._updated.wait_for(lambda: self._snapshot.version > after_version)
+            await self._updated.wait_for(
+                lambda: self._closed or self._snapshot.version > after_version
+            )
+            if self._closed and self._snapshot.version <= after_version:
+                raise RuntimeError("hardware monitor stopped")
             return self._snapshot
 
     # -- one monitoring cycle -------------------------------------------

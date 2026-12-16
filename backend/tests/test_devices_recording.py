@@ -1,0 +1,225 @@
+"""Device-readiness, runtime mode and recording workflow tests."""
+
+import json
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from app.cameras.capture import CapturedFrame
+from app.cameras.service import CameraService
+from app.core.config import load_settings
+from app.hardware.mock_provider import MockHardwareProvider
+from app.main import create_app
+from app.schemas.common import Mode, TelemetrySource
+
+
+class FakeCapture:
+    def __init__(self, on_frame, on_error):
+        self._on_frame = on_frame
+        self._on_error = on_error
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._running = False
+        self._error = None
+
+    @property
+    def running(self):
+        return self._running
+
+    @property
+    def error(self):
+        return self._error
+
+    def start(self):
+        self._running = True
+        self._stop.clear()
+
+        def emit():
+            sequence = 0
+            while not self._stop.is_set():
+                sequence += 1
+                self._on_frame(CapturedFrame(
+                    image=np.full((60, 80, 3), 127, dtype=np.uint8),
+                    captured_at=datetime.now(timezone.utc),
+                    sequence=sequence,
+                    width=80,
+                    height=60,
+                    fps=25.0,
+                ))
+                time.sleep(0.02)
+
+        self._thread = threading.Thread(target=emit, daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=1)
+            self._thread = None
+        self._running = False
+
+
+def fake_capture_factory(device, width, height, fps, on_frame, on_error):
+    return FakeCapture(on_frame, on_error)
+
+
+class FakePhysicalProvider(MockHardwareProvider):
+    name = "fake-openarm"
+    simulated = False
+
+    async def read_telemetry(self):
+        snapshot = await super().read_telemetry()
+        snapshot.source = TelemetrySource.PHYSICAL
+        return snapshot
+
+
+class FakeMujocoProvider(MockHardwareProvider):
+    name = "fake-mujoco"
+    requires_can_bus = False
+
+
+def make_provider_factories():
+    return {
+        Mode.HARDWARE: lambda settings, processes, ker: FakePhysicalProvider(settings),
+        Mode.MUJOCO: lambda settings, processes, ker: FakeMujocoProvider(settings),
+    }
+
+
+def make_cameras(settings, tmp_path: Path) -> CameraService:
+    dev = tmp_path / "dev"
+    dev.mkdir()
+    (dev / "camera_wrist_right").write_text("fake")
+    (dev / "camera_wrist_left").write_text("fake")
+    return CameraService(
+        settings,
+        dev_root=dev,
+        sysfs_root=tmp_path / "sys",
+        capture_factory=fake_capture_factory,
+        require_char_device=False,
+        discovery_interval_s=0.0,
+    )
+
+
+def wait_until(predicate, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_device_readiness_reports_real_categories(sim_settings):
+    with TestClient(create_app(sim_settings)) as client:
+        readiness = client.get("/api/devices/readiness").json()
+        assert readiness["mode"] == "simulation"
+        assert readiness["simulated"] is True
+        assert set(readiness) >= {"ker", "can", "follower", "cameras", "controller"}
+        assert readiness["follower"]["state"] == "unavailable"
+        assert readiness["controller"]["state"] == "unavailable"
+        assert "read-only" not in readiness["controller"]["message"].lower() or "unavailable" in readiness["controller"]["message"].lower()
+
+        refreshed = client.post("/api/devices/refresh").json()
+        assert refreshed["updated_at"] is not None
+
+
+def test_runtime_mode_switch_and_teleoperation_guard(sim_settings):
+    with TestClient(create_app(sim_settings, provider_factories=make_provider_factories())) as client:
+        initial = client.get("/api/control/mode").json()
+        assert initial["active_mode"] == "simulation"
+        assert initial["simulated"] is True
+
+        response = client.post("/api/control/mode", json={"mode": "hardware"})
+        assert response.status_code == 200
+        body = response.json()
+        assert body["status"]["active_mode"] == "hardware"
+        assert body["status"]["simulated"] is False
+        assert body["status"]["provider"] == "fake-openarm"
+
+        teleop = client.post("/api/control/teleoperation/start")
+        assert teleop.status_code == 409
+        assert "unavailable" in teleop.json()["detail"] or "blocked" in teleop.json()["detail"]
+
+        response = client.post("/api/control/mode", json={"mode": "mujoco"})
+        assert response.status_code == 200
+        assert response.json()["status"]["active_mode"] == "mujoco"
+        assert response.json()["status"]["simulated"] is True
+
+
+def test_camera_discovery_and_preview(sim_settings, tmp_path):
+    cameras = make_cameras(sim_settings, tmp_path)
+    with TestClient(create_app(sim_settings, cameras=cameras)) as client:
+        snapshot = client.get("/api/cameras").json()
+        by_id = {camera["id"]: camera for camera in snapshot["cameras"]}
+        assert by_id["wrist_right"]["present"] is True
+        assert by_id["wrist_left"]["present"] is True
+        assert by_id["wrist_right"]["configured"] is True
+
+        preview = client.get("/api/cameras/wrist_right/preview")
+        assert preview.status_code == 200
+        body = preview.json()
+        assert body["data_url"].startswith("data:image/jpeg;base64,")
+        assert body["width"] == 80
+        assert body["height"] == 60
+
+
+def test_recording_session_writes_lerobot_v21_dataset(sim_settings, tmp_path):
+    settings = load_settings({
+        "MIRALITY_MODE": "simulation",
+        "HARDWARE_CHECK_INTERVAL": "0.2",
+        "MIRALITY_RECORDING_ROOT": str(tmp_path / "recordings"),
+        "MIRALITY_RECORDING_FPS": "20",
+        "MIRALITY_RECORDING_MIN_FREE_BYTES": "1",
+    })
+    cameras = make_cameras(settings, tmp_path)
+    with TestClient(create_app(settings, cameras=cameras)) as client:
+        # Let the first mock telemetry frame publish.
+        assert wait_until(lambda: client.get("/api/robot/telemetry").json()["measurement_state"] in {"available", "stale"})
+
+        created = client.post("/api/recording/sessions", json={
+            "name": "mock demonstration",
+            "task": "mock task",
+            "device_id": "openarm_mujoco",
+            "camera_ids": ["wrist_right"],
+            "dataset_name": "mock_dataset",
+            "fps": 20,
+        })
+        assert created.status_code == 201, created.text
+        session = created.json()
+
+        started = client.post(f"/api/recording/sessions/{session['id']}/start")
+        assert started.status_code == 200, started.text
+        assert started.json()["state"] == "recording"
+        blocked = client.post("/api/control/mode", json={"mode": "hardware"})
+        assert blocked.status_code == 409
+        time.sleep(0.25)
+        stopped = client.post(f"/api/recording/sessions/{session['id']}/stop")
+        assert stopped.status_code == 200, stopped.text
+        assert stopped.json()["state"] == "completed"
+        assert stopped.json()["frames_written"] > 0
+
+        dataset = tmp_path / "recordings" / "mock_dataset"
+        parquet = dataset / "data" / "chunk-000" / "episode_000000.parquet"
+        video = dataset / "videos" / "chunk-000" / "observation.images.wrist_right" / "episode_000000.mp4"
+        info = dataset / "meta" / "info.json"
+        assert parquet.exists() and parquet.stat().st_size > 0
+        assert video.exists() and video.stat().st_size > 0
+        metadata = json.loads(info.read_text())
+        assert metadata["codebase_version"] == "v2.1"
+        assert metadata["total_episodes"] == 1
+        assert metadata["total_videos"] == 1
+        assert "observation.images.wrist_right" in metadata["features"]
+
+        import pyarrow.parquet as pq
+
+        rows = pq.ParquetFile(parquet).metadata.num_rows
+        assert rows == stopped.json()["frames_written"]
+
+        history = client.get("/api/recording/history").json()["datasets"]
+        assert history[0]["dataset_name"] == "mock_dataset"
+        assert history[0]["total_episodes"] == 1

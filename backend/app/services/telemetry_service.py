@@ -38,16 +38,25 @@ def _as_bool(status: CheckStatus) -> bool | None:
 
 
 class TelemetryService:
-    def __init__(self, provider: HardwareProvider, monitor: ConnectionMonitor, settings: Settings) -> None:
+    def __init__(
+        self,
+        provider: HardwareProvider,
+        monitor: ConnectionMonitor,
+        settings: Settings,
+        cameras=None,
+    ) -> None:
         self._provider = provider
         self._monitor = monitor
         self._settings = settings
+        self._cameras = cameras
         self._latest: RobotTelemetry | None = None
         self._task: asyncio.Task | None = None
+        self._closed = False
         self._updated = asyncio.Condition()
 
     async def start(self) -> None:
         if self._task is None:
+            self._closed = False
             self._task = asyncio.create_task(self._loop(), name="telemetry-publisher")
             log.info("telemetry publisher started", extra={"rate_hz": self._settings.telemetry_hz})
 
@@ -60,6 +69,9 @@ class TelemetryService:
         except asyncio.CancelledError:
             pass
         self._task = None
+        self._closed = True
+        async with self._updated:
+            self._updated.notify_all()
 
     async def _loop(self) -> None:
         period = 1.0 / self._settings.telemetry_hz
@@ -82,8 +94,14 @@ class TelemetryService:
     async def wait_for_frame(self, after: datetime | None) -> RobotTelemetry:
         async with self._updated:
             await self._updated.wait_for(
-                lambda: self._latest is not None and (after is None or self._latest.captured_at > after)
+                lambda: self._closed or (
+                    self._latest is not None and (after is None or self._latest.captured_at > after)
+                )
             )
+            if self._closed and (
+                self._latest is None or (after is not None and self._latest.captured_at <= after)
+            ):
+                raise RuntimeError("telemetry publisher stopped")
             assert self._latest is not None
             return self._latest
 
@@ -128,19 +146,73 @@ class TelemetryService:
             error=leader_stream.error or leader_dev.error,
             source=source,
         )
-        cameras = [
-            CameraTelemetry(
+        camera_devices = {}
+        if self._cameras is not None:
+            try:
+                camera_devices = {
+                    camera.id: camera for camera in (await self._cameras.refresh_if_due()).cameras
+                }
+            except Exception:
+                log.exception("central camera discovery failed")
+
+        def camera_telemetry(
+            side: str,
+            camera_id: str,
+            fallback_device: str | None,
+            check,
+        ) -> CameraTelemetry:
+            camera = camera_devices.get(camera_id)
+            if camera is None:
+                return CameraTelemetry(
+                    side=side,
+                    id=camera_id,
+                    device=fallback_device,
+                    present=_as_bool(check.status),
+                    error=check.error,
+                    source=source,
+                )
+            return CameraTelemetry(
                 side=side,
-                device=device,
-                present=_as_bool(check.status),
-                error=check.error,
-                source=source,
+                id=camera.id,
+                name=camera.name,
+                role=camera.role,
+                device=camera.device_path,
+                stable_id=camera.stable_id,
+                present=camera.present,
+                streaming=camera.streaming,
+                fps=camera.fps,
+                width=camera.width,
+                height=camera.height,
+                frame_count=camera.frame_count,
+                last_frame_at=camera.last_frame_at,
+                error=camera.error or check.error,
+                source=TelemetrySource.PHYSICAL if camera.present else TelemetrySource.UNAVAILABLE,
             )
-            for side, device, check in (
-                ("right", self._settings.camera_right_device, cam_right),
-                ("left", self._settings.camera_left_device, cam_left),
-            )
+
+        cameras = [
+            camera_telemetry("right", "wrist_right", self._settings.camera_right_device, cam_right),
+            camera_telemetry("left", "wrist_left", self._settings.camera_left_device, cam_left),
         ]
+        for camera_id, camera in camera_devices.items():
+            if camera_id in {"wrist_right", "wrist_left"}:
+                continue
+            cameras.append(CameraTelemetry(
+                side=camera.role,
+                id=camera.id,
+                name=camera.name,
+                role=camera.role,
+                device=camera.device_path,
+                stable_id=camera.stable_id,
+                present=camera.present,
+                streaming=camera.streaming,
+                fps=camera.fps,
+                width=camera.width,
+                height=camera.height,
+                frame_count=camera.frame_count,
+                last_frame_at=camera.last_frame_at,
+                error=camera.error,
+                source=source,
+            ))
 
         motors: list[MotorTelemetry] = []
         diag_motors = {m.id: m for m in diagnostics.motors}

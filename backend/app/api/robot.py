@@ -23,7 +23,10 @@ router = APIRouter(prefix="/api/robot", tags=["robot"])
 
 async def _frame(manager: HardwareManager) -> RobotTelemetry:
     latest = manager.telemetry.latest
-    return latest if latest is not None else await manager.telemetry.build_frame()
+    updated_at = manager.snapshot.status.updated_at
+    if latest is not None and (updated_at is None or latest.captured_at >= updated_at):
+        return latest
+    return await manager.telemetry.build_frame()
 
 
 @router.get("/state", response_model=RobotStateResponse, summary="Structured robot state summary", include_in_schema=False)

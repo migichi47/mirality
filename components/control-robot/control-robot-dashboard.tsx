@@ -5,6 +5,7 @@
 import { useHardware } from "@/components/hardware/use-hardware";
 import { JointTelemetry } from "@/components/hardware/joint-telemetry";
 import { OpenArmViewport } from "@/components/robot/openarm-viewport";
+import { SimPanel } from "@/components/simulation/sim-panel";
 import { useTelemetry } from "@/components/simulation/use-simulation";
 import {
   appendControlEvents,
@@ -19,7 +20,16 @@ import {
   visualizationSourceForMode,
   type ControlRobotEvent,
 } from "@/lib/control-robot";
-import type { MotorTelemetry, RobotTelemetry } from "@/lib/mirality-api";
+import {
+  fetchOperatingMode,
+  requestTeleoperationStart,
+  requestTeleoperationStop,
+  switchOperatingMode,
+  type MotorTelemetry,
+  type OperatingMode,
+  type OperatingModeStatus,
+  type RobotTelemetry,
+} from "@/lib/mirality-api";
 import { createTelemetryDriver, type RobotViewportDriver } from "@/lib/robot-visualization";
 import {
   Activity,
@@ -29,8 +39,11 @@ import {
   CircleCheck,
   CircleHelp,
   ClipboardList,
+  Cpu,
   Hand,
   Network,
+  Play,
+  Square,
   TriangleAlert,
 } from "lucide-react";
 import Link from "next/link";
@@ -212,7 +225,7 @@ function CameraCard({ telemetry }: { telemetry: RobotTelemetry | null }) {
               </div>
             </dl>
             {camera?.present && camera.streaming !== true && (
-              <p className="mt-2 text-[11px] text-muted">Device detected, but live video streaming is not implemented.</p>
+              <p className="mt-2 text-[11px] text-muted">Device detected, but no live frames are currently streaming.</p>
             )}
           </div>
         ))}
@@ -292,12 +305,161 @@ function EventsAndDiagnostics({ events }: { events: ControlRobotEvent[] }) {
   );
 }
 
+function useOperatingMode() {
+  const [status, setStatus] = useState<OperatingModeStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const next = await fetchOperatingMode();
+        if (!cancelled) {
+          setStatus(next);
+          setError(null);
+        }
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : "operating mode unavailable");
+      }
+    };
+    void poll();
+    const timer = setInterval(() => void poll(), 1500);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, []);
+  return { status, error, setStatus };
+}
+
+function ModeSelector({ status, onSwitch, busy }: {
+  status: OperatingModeStatus | null;
+  onSwitch: (mode: OperatingMode) => void;
+  busy: boolean;
+}) {
+  const active = status?.active_mode;
+  return (
+    <section className="rounded-2xl border border-border bg-surface p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <Cpu className="size-4 text-muted" aria-hidden="true" />
+          <div>
+            <h2 className="text-sm font-semibold text-foreground">Operating mode</h2>
+            <p className="mt-0.5 text-xs text-muted">
+              Active provider: {status?.provider ?? "checking"}{status?.switching ? " · switching" : ""}
+            </p>
+          </div>
+        </div>
+        <div className="inline-flex rounded-xl border border-border bg-surface-2 p-1" role="group" aria-label="Operating mode">
+          {([
+            ["mujoco", "Simulation", "MuJoCo physics"],
+            ["hardware", "Physical OpenArm", "Measured CAN telemetry"],
+          ] as const).map(([mode, labelText, description]) => (
+            <button
+              key={mode}
+              type="button"
+              disabled={busy || status?.switching}
+              onClick={() => onSwitch(mode)}
+              aria-pressed={active === mode}
+              className={`rounded-lg px-4 py-2 text-left transition-colors disabled:opacity-50 ${
+                active === mode ? "bg-primary text-primary-foreground" : "text-muted hover:text-foreground"
+              }`}
+            >
+              <span className="block text-sm font-semibold">{labelText}</span>
+              <span className="block text-[11px] opacity-80">{description}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="mt-4 grid gap-3 sm:grid-cols-3">
+        {[
+          ["Simulation", status?.simulated && active === "mujoco" ? "Active" : "Available by switch"],
+          ["Physical telemetry", active === "hardware" ? "Selected" : "Available by switch"],
+          ["Physical control", status?.can_control_physical ? "Available" : "Unavailable"],
+        ].map(([name, value]) => (
+          <div key={name} className="rounded-xl border border-border bg-surface-2/60 px-3 py-2">
+            <p className="text-xs text-muted">{name}</p>
+            <p className="mt-1 text-sm font-medium text-foreground">{value}</p>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function PhysicalControls({ status, busy, onStart, onStop, actionError }: {
+  status: OperatingModeStatus | null;
+  busy: boolean;
+  onStart: () => void;
+  onStop: () => void;
+  actionError: string | null;
+}) {
+  const teleop = status?.teleoperation;
+  return (
+    <section className="rounded-2xl border border-border bg-surface p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold text-foreground">Physical control</h2>
+          <p className="mt-1 text-xs text-muted">{teleop?.reason ?? "Checking controller capability…"}</p>
+        </div>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            disabled={busy || !teleop?.available}
+            onClick={onStart}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
+          >
+            <Play className="size-3.5" aria-hidden="true" /> Start teleoperation
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onStop}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-3 py-1.5 text-xs font-semibold text-foreground disabled:opacity-50"
+          >
+            <Square className="size-3.5" aria-hidden="true" /> Stop
+          </button>
+        </div>
+      </div>
+      <dl className="mt-4 grid gap-3 sm:grid-cols-3">
+        {[
+          ["State", teleop ? titleCase(teleop.state) : "Checking"],
+          ["Leader data", formatMaybeTime(teleop?.leader_last_data_at)],
+          ["Follower measured", formatMaybeTime(teleop?.follower_last_measured_at)],
+        ].map(([name, value]) => (
+          <div key={name} className="rounded-xl border border-border bg-surface-2/60 px-3 py-2">
+            <dt className="text-xs text-muted">{name}</dt>
+            <dd className="mt-1 text-sm font-medium text-foreground">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {teleop?.faults.length ? (
+        <p className="mt-3 rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-500">
+          Motor faults: {teleop.faults.join(", ")}
+        </p>
+      ) : null}
+      {actionError && (
+        <p className="mt-3 rounded-xl border border-gold/50 bg-gold/10 px-3 py-2 text-xs text-gold">
+          {actionError}
+        </p>
+      )}
+      <p className="mt-4 text-[11px] leading-relaxed text-muted">
+        The CAN observer is read-only. No joint sliders, torque commands, calibration or follower
+        movement controls are exposed until a verified controller integration exists.
+      </p>
+    </section>
+  );
+}
+
 export function ControlRobotDashboard() {
   const telemetryState = useTelemetry();
   const hardware = useHardware();
   const telemetry = telemetryState.telemetry;
-  const mode = telemetry?.mode ?? hardware.status?.mode ?? null;
-  const visualizationSource = visualizationSourceForMode(mode);
+  const operating = useOperatingMode();
+  const [modeBusy, setModeBusy] = useState(false);
+  const [modeError, setModeError] = useState<string | null>(null);
+  const [teleopError, setTeleopError] = useState<string | null>(null);
+  const activeMode = operating.status?.active_mode ?? telemetry?.mode ?? hardware.status?.mode ?? null;
+  const visualizationSource = visualizationSourceForMode(activeMode);
   const driver = useMemo(
     () => (visualizationSource ? createTelemetryDriver(visualizationSource) : EMPTY_DRIVER),
     [visualizationSource],
@@ -314,6 +476,39 @@ export function ControlRobotDashboard() {
     previousTelemetryRef.current = telemetry;
   }, [telemetry]);
 
+  const switchMode = async (mode: OperatingMode) => {
+    setModeBusy(true);
+    setModeError(null);
+    try {
+      const response = await switchOperatingMode(mode);
+      operating.setStatus(response.status);
+    } catch (err) {
+      setModeError(err instanceof Error ? err.message : "mode switch failed");
+    } finally {
+      setModeBusy(false);
+    }
+  };
+
+  const teleoperationAction = async (action: "start" | "stop") => {
+    setModeBusy(true);
+    setTeleopError(null);
+    try {
+      if (action === "start") {
+        await requestTeleoperationStart();
+      } else {
+        const response = await requestTeleoperationStop();
+        operating.setStatus((current) => current && {
+          ...current,
+          teleoperation: response.status,
+        });
+      }
+    } catch (err) {
+      setTeleopError(err instanceof Error ? err.message : "teleoperation request failed");
+    } finally {
+      setModeBusy(false);
+    }
+  };
+
   const connected = viewportConnected(telemetry);
   const stale = telemetry?.measurement_state === "stale";
   const viewportMessage = viewportStatusMessage(telemetry);
@@ -321,9 +516,16 @@ export function ControlRobotDashboard() {
   return (
     <div className="flex flex-col gap-6">
       <p className="-mt-2 text-sm text-muted">
-        Read-only robot observation. No torque, calibration, zeroing, motor writes or follower
-        movement commands are issued from this page.
+        Select the actual backend provider. Physical mode remains read-only until a verified
+        follower controller is available; simulated commands never reach CAN.
       </p>
+
+      <ModeSelector status={operating.status} busy={modeBusy} onSwitch={(mode) => void switchMode(mode)} />
+      {(modeError || operating.error) && (
+        <p className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-500">
+          {modeError ?? operating.error}
+        </p>
+      )}
 
       <div className="grid gap-6 xl:grid-cols-3">
         <div className="xl:col-span-2">
@@ -352,6 +554,18 @@ export function ControlRobotDashboard() {
       )}
 
       <JointTelemetry />
+
+      {activeMode === "mujoco" ? (
+        <SimPanel />
+      ) : activeMode === "hardware" ? (
+        <PhysicalControls
+          status={operating.status}
+          busy={modeBusy}
+          actionError={teleopError}
+          onStart={() => void teleoperationAction("start")}
+          onStop={() => void teleoperationAction("stop")}
+        />
+      ) : null}
 
       <div className="grid gap-6 xl:grid-cols-3">
         <CommandMeasurementCard telemetry={telemetry} />

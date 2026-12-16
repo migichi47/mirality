@@ -171,10 +171,17 @@ export type CanTelemetry = {
 
 export type CameraTelemetry = {
   side: string;
+  id: string | null;
+  name: string | null;
+  role: string | null;
   device: string | null;
+  stable_id: string | null;
   present: boolean | null;
   streaming: boolean | null;
   fps: number | null;
+  width: number | null;
+  height: number | null;
+  frame_count: number | null;
   last_frame_at: string | null;
   error: string | null;
   source: TelemetrySource;
@@ -425,6 +432,215 @@ export type LeaderInfo = {
   details: Record<string, unknown>;
 };
 
+// -- centralized devices / cameras -----------------------------------------
+
+export type DeviceReadinessState =
+  | "not_checked"
+  | "not_detected"
+  | "connecting"
+  | "connected"
+  | "ready"
+  | "stale"
+  | "unavailable"
+  | "error";
+
+export type OverallReadinessState =
+  | "not_configured"
+  | "not_ready"
+  | "partially_ready"
+  | "ready";
+
+export type DeviceCategory = {
+  id: string;
+  label: string;
+  required: boolean;
+  state: DeviceReadinessState;
+  message: string;
+  hint: string | null;
+  checks: CheckReport[];
+};
+
+export type CameraConnectionState =
+  | "missing"
+  | "detected"
+  | "connecting"
+  | "streaming"
+  | "stale"
+  | "error";
+
+export type CameraDevice = {
+  id: string;
+  name: string;
+  role: string;
+  device_path: string | null;
+  stable_id: string | null;
+  configured: boolean;
+  required: boolean;
+  present: boolean;
+  state: CameraConnectionState;
+  streaming: boolean;
+  fps: number | null;
+  width: number | null;
+  height: number | null;
+  frame_count: number;
+  last_frame_at: string | null;
+  error: string | null;
+  preview_url: string | null;
+};
+
+export type CameraSnapshot = {
+  backend_available: boolean;
+  backend_error: string | null;
+  updated_at: string;
+  cameras: CameraDevice[];
+};
+
+export type DeviceReadiness = {
+  mode: Mode;
+  simulated: boolean;
+  provider: string;
+  updated_at: string;
+  overall_state: OverallReadinessState;
+  physical_observation: DeviceReadinessState;
+  teleoperation: DeviceReadinessState;
+  recording: DeviceReadinessState;
+  ker: DeviceCategory;
+  can: DeviceCategory;
+  follower: DeviceCategory;
+  cameras: DeviceCategory;
+  controller: DeviceCategory;
+  camera_devices: CameraDevice[];
+  robot_connection: ConnectionState;
+};
+
+export type DeviceReadinessMessage = {
+  type: "device_readiness";
+  readiness: DeviceReadiness;
+};
+
+// -- runtime operating mode / teleoperation ---------------------------------
+
+export type OperatingMode = "mujoco" | "hardware";
+export type TeleoperationState =
+  | "not_configured"
+  | "unavailable"
+  | "ready"
+  | "starting"
+  | "active"
+  | "stopping"
+  | "error";
+
+export type TeleoperationStatus = {
+  state: TeleoperationState;
+  available: boolean;
+  reason: string;
+  active_session_id: string | null;
+  started_at: string | null;
+  leader_last_data_at: string | null;
+  follower_last_measured_at: string | null;
+  controller_health: string | null;
+  faults: string[];
+};
+
+export type OperatingModeStatus = {
+  active_mode: Mode;
+  startup_mode: Mode;
+  provider: string;
+  simulated: boolean;
+  switching: boolean;
+  can_control_physical: boolean;
+  teleoperation: TeleoperationStatus;
+  last_switch_at: string | null;
+  error: string | null;
+};
+
+export type OperatingModeResponse = {
+  ok: boolean;
+  message: string;
+  status: OperatingModeStatus;
+};
+
+export type TeleoperationActionResponse = {
+  ok: boolean;
+  message: string;
+  status: TeleoperationStatus;
+};
+
+// -- LeRobot recording -------------------------------------------------------
+
+export type RecordingSessionState =
+  | "configured"
+  | "validating"
+  | "ready"
+  | "recording"
+  | "stopping"
+  | "completed"
+  | "failed";
+
+export type RecordingDevice = {
+  id: string;
+  label: string;
+  source: TelemetrySource;
+  provider: string;
+  available: boolean;
+  message: string;
+};
+
+export type RecordingDevicesResponse = {
+  robots: RecordingDevice[];
+  cameras: CameraDevice[];
+  recording_backend_available: boolean;
+  recording_backend_error: string | null;
+  dataset_root: string;
+  default_fps: number;
+};
+
+export type RecordingSession = {
+  id: string;
+  name: string;
+  task: string;
+  device_id: string;
+  device_label: string;
+  camera_ids: string[];
+  dataset_name: string;
+  dataset_path: string;
+  fps: number;
+  state: RecordingSessionState;
+  episode_index: number | null;
+  created_at: string;
+  validated_at: string | null;
+  started_at: string | null;
+  stopped_at: string | null;
+  duration_s: number;
+  frames_written: number;
+  camera_frames_written: Record<string, number>;
+  fresh_camera_frames: Record<string, number>;
+  reused_camera_frames: Record<string, number>;
+  reused_robot_samples: number;
+  warnings: string[];
+  error: string | null;
+};
+
+export type RecordingValidation = {
+  session_id: string;
+  ready: boolean;
+  checked_at: string;
+  checks: CheckReport[];
+  warnings: string[];
+};
+
+export type DatasetHistoryEntry = {
+  dataset_name: string;
+  dataset_path: string;
+  codebase_version: string | null;
+  total_episodes: number;
+  total_frames: number;
+  total_videos: number;
+  fps: number | null;
+  last_recorded_at: string | null;
+  status: string;
+};
+
 const REQUEST_TIMEOUT_MS = 5000;
 
 async function request<T>(path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
@@ -487,6 +703,60 @@ export const sendSimAction = (name: "lift" | "home") =>
 // -- leaders ---------------------------------------------------------------
 
 export const fetchLeaders = () => request<{ leaders: LeaderInfo[] }>("/api/leaders");
+
+export const fetchDeviceReadiness = () => request<DeviceReadiness>("/api/devices/readiness");
+export const refreshDeviceReadiness = () =>
+  request<DeviceReadiness>("/api/devices/refresh", { method: "POST" }, 30000);
+export const fetchCameraSnapshot = () => request<CameraSnapshot>("/api/cameras");
+export const refreshCameraSnapshot = () =>
+  request<CameraSnapshot>("/api/cameras/refresh", { method: "POST" }, 15000);
+export const fetchOperatingMode = () => request<OperatingModeStatus>("/api/control/mode");
+export const switchOperatingMode = (mode: OperatingMode) =>
+  post<OperatingModeResponse>("/api/control/mode", { mode });
+export const fetchTeleoperationStatus = () =>
+  request<TeleoperationStatus>("/api/control/teleoperation");
+export const requestTeleoperationStart = () =>
+  request<TeleoperationActionResponse>("/api/control/teleoperation/start", { method: "POST" });
+export const requestTeleoperationStop = () =>
+  request<TeleoperationActionResponse>("/api/control/teleoperation/stop", { method: "POST" });
+
+export type RecordingCreateRequest = {
+  name: string;
+  task: string;
+  device_id: string;
+  camera_ids: string[];
+  dataset_name: string;
+  fps?: number;
+};
+
+export const fetchRecordingDevices = () =>
+  request<RecordingDevicesResponse>("/api/recording/devices");
+export const fetchRecordingSessions = () =>
+  request<{ sessions: RecordingSession[] }>("/api/recording/sessions");
+export const createRecordingSession = (body: RecordingCreateRequest) =>
+  post<RecordingSession>("/api/recording/sessions", body);
+export const fetchRecordingSession = (sessionId: string) =>
+  request<RecordingSession>(`/api/recording/sessions/${sessionId}`);
+export const validateRecordingSession = (sessionId: string) =>
+  request<RecordingValidation>(`/api/recording/sessions/${sessionId}/validate`, { method: "POST" }, 30000);
+export const startRecordingSession = (sessionId: string) =>
+  request<RecordingSession>(`/api/recording/sessions/${sessionId}/start`, { method: "POST" }, 30000);
+export const stopRecordingSession = (sessionId: string) =>
+  request<RecordingSession>(`/api/recording/sessions/${sessionId}/stop`, { method: "POST" }, 30000);
+export const fetchRecordingHistory = () =>
+  request<{ datasets: DatasetHistoryEntry[] }>("/api/recording/history");
+
+export function deviceSocketUrl(): string {
+  return `${API_BASE_URL.replace(/^http/, "ws")}/ws/devices`;
+}
+
+export function cameraSocketUrl(): string {
+  return `${API_BASE_URL.replace(/^http/, "ws")}/ws/cameras`;
+}
+
+export function cameraPreviewUrl(cameraId: string): string {
+  return `${API_BASE_URL}/api/cameras/${encodeURIComponent(cameraId)}/preview.mjpeg`;
+}
 
 export function telemetrySocketUrl(): string {
   return `${API_BASE_URL.replace(/^http/, "ws")}/ws/telemetry`;

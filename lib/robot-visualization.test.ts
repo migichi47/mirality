@@ -42,10 +42,17 @@ function motor(id: number, position: number | null, overrides: Partial<MotorTele
 function camera(side: string, present: boolean | null, streaming: boolean | null): CameraTelemetry {
   return {
     side,
+    id: `wrist_${side}`,
+    name: `${side} wrist camera`,
+    role: `wrist_${side}`,
     device: `/dev/camera_wrist_${side}`,
+    stable_id: null,
     present,
     streaming,
     fps: null,
+    width: null,
+    height: null,
+    frame_count: null,
     last_frame_at: null,
     error: null,
     source: "physical",

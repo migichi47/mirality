@@ -9,7 +9,9 @@ the physical robot.
 ```
 Next.js dashboard ──HTTP/WS──► Mirality Core (FastAPI, inside WSL2 Ubuntu)
                                  ├─ ConnectionMonitor   one shared read-only check loop
-                                 ├─ HardwareProvider    mock │ openarm
+                                 ├─ HardwareProvider    mock │ mujoco │ openarm
+                                 ├─ CameraService       shared OpenCV captures and discovery
+                                 ├─ RecordingService    synchronized LeRobot episodes
                                  └─ ProcessManager      approved external tools only
                                         └─► ip, openarm-can-cli, openarm-ker-cli ─► CAN / USB
 ```
@@ -86,7 +88,12 @@ with exit code 2; it is never replaced by a default.
 | `HARDWARE_PROBE_INTERVAL` | `60` | seconds between the expensive probes (motor register read, KER stream) |
 | `MIRALITY_ACTIVE_PROBES` | `true` | `false` = never talk to motors/KER; their checks report `unknown` |
 | `MIRALITY_SIM_SCENARIO` | `healthy` | `healthy`, `partial`, `disconnected` (simulation only) |
-| `CAMERA_RIGHT_DEVICE` / `CAMERA_LEFT_DEVICE` | `/dev/camera_wrist_right` / `_left` | camera device nodes |
+| `CAMERA_RIGHT_DEVICE` / `CAMERA_LEFT_DEVICE` | `/dev/camera_wrist_right` / `_left` | configured wrist camera aliases |
+| `CAMERA_HEAD_STEREO_DEVICE` / `CAMERA_CEILING_DEVICE` | unset | optional configured camera aliases |
+| `MIRALITY_CAMERA_WIDTH` / `HEIGHT` / `FPS` | `960×600 @ 30` | requested UVC capture format |
+| `MIRALITY_RECORDING_ROOT` | `data/recordings` | LeRobot dataset root |
+| `MIRALITY_RECORDING_FPS` | `10` | synchronized robot-state sampling and video rate |
+| `MIRALITY_RECORDING_MIN_FREE_BYTES` | `524288000` | minimum free storage required before recording |
 | `CAN_ADAPTER_USB_ID` | – | `vendor:product` of the USB-to-CAN adapter, to recognise it before its driver binds |
 | `MIRALITY_HOST` / `MIRALITY_PORT` | `127.0.0.1` / `8765` | bind address (8000 is avoided: the Dora data-collection UI uses it) |
 | `MIRALITY_CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | origins allowed for REST and WebSocket |
@@ -108,6 +115,10 @@ app/
   api/hardware.py            /api/hardware/*, /ws/hardware
   api/ker.py                 /api/ker/*, /ws/ker — KER leader device management
   api/leaders.py             /api/leaders — known leader devices
+  api/devices.py             /api/devices/*, /ws/devices — central readiness
+  api/cameras.py             /api/cameras/*, /ws/cameras — discovery and previews
+  api/control.py             /api/control/* — runtime mode and teleop status
+  api/recording.py           /api/recording/* — sessions, validation, history
   core/config.py             validated environment configuration
   core/logging.py            JSON / text structured logging
   hardware/base.py           HardwareProvider + SimulationCapable interfaces
@@ -117,6 +128,8 @@ app/
   hardware/mujoco_provider.py   MuJoCo physics simulation provider
   ker/                       KER subsystem: CLI parsers, USB/dependency checks, KERService
   leaders/                   leader abstraction and KER projection
+  cameras/                   stable camera inventory + one capture per device
+  recording/                 synchronized telemetry/camera sampling and v2.1 writer
   simulation/engine.py       threaded MuJoCo stepper (openarm-mujoco model)
   services/connection_monitor.py  shared check loop, status derivation
   services/telemetry_service.py   shared telemetry publisher (10 Hz default)
@@ -165,7 +178,7 @@ appears, or on `POST /api/hardware/refresh`.
 |---|---|---|---|
 | Service, REST, WebSocket, dashboard | works, verified | works, verified | works, verified with nothing attached |
 | Status values | synthetic, flagged `simulated: true` everywhere | real physics, flagged simulated | observed; never synthetic |
-| Motors | 8 simulated joints with sine-wave telemetry | 8 real `qpos/qvel/qacc/torque` from `mj_step` | answered / not answered only (no telemetry yet) |
+| Motors | 8 simulated joints with sine-wave telemetry | 8 real `qpos/qvel/qacc/torque` from `mj_step` | measured STATE position/velocity/torque/temperature/fault via read-only SocketCAN observer |
 | Commands | none | joint targets, gripper, lift/home, pause/reset/stop | none — monitoring stays read-only |
 | Calibrated / enabled | `false` / `false` | `calibrated` / enabled while stepping | `null` (unknown) |
 | Tested against a real robot | n/a | n/a | **no** |
@@ -199,14 +212,44 @@ CAN, USB or OpenArm tools. Specifically:
   test asserts no forbidden subcommand is ever issued.
 - The process manager only launches executables on an approved list (`ip`,
   `lsusb`, `openarm-can-cli`, `openarm-ker-cli`), always as an argument list,
-  never via a shell. The only physical-hardware POST endpoints are
-  `POST /api/hardware/refresh` (re-runs the read-only checks) and the KER
-  endpoints `/api/ker/detect`, `/api/ker/ping`, `/api/ker/stream/start`,
-  `/api/ker/stream/stop` — detection is read-only, and the only KER commands
-  ever issued are the documented `openarm-ker-cli ping` and `stream`
-  (see `docs/ker.md`). `/api/leaders` only reports the observed KER leader.
-  The `/api/simulation/*` endpoints exist only in `mujoco` mode and only
-  command the virtual model.
+  never via a shell. Mutating endpoints are limited to read-only refreshes,
+  KER management, provider selection, the guarded teleoperation request (which
+  currently always reports unavailable), recording sessions, and MuJoCo-only
+  simulation commands. None of them writes a motor command. `/api/leaders`
+  only reports the observed KER leader.
+- `POST /api/control/mode` swaps the telemetry provider between `mujoco` and
+  `hardware`. The previous provider is closed before the new one opens its
+  resources, so the SocketCAN observer never has two owners. Physical mode can
+  never silently fall back to simulation.
+- `/api/control/teleoperation/*` reports the missing verified controller and
+  returns 409 on start. No joint, gripper, torque, calibration or zeroing
+  endpoint exists for the physical robot.
+- `CameraService` owns at most one OpenCV capture per camera; previews and
+  recording share that capture instead of opening duplicate readers.
+- `RecordingService` records robot telemetry and real camera frames. It is a
+  data sink, not a control path.
+
+## LeRobot recording
+
+`RecordingService` writes LeRobot **v2.1** datasets under
+`MIRALITY_RECORDING_ROOT/<dataset_name>`:
+
+```
+data/chunk-000/episode_000000.parquet
+videos/chunk-000/observation.images.<camera>/episode_000000.mp4
+meta/info.json
+meta/tasks.jsonl
+meta/episodes.jsonl
+meta/episodes_stats.jsonl
+```
+
+Each selected camera is one `observation.images.*` video feature in the same
+episode. `observation.state` contains eight measured joint positions; `action`
+contains commanded positions only when a genuine command source exists —
+physical recordings currently use `NaN` rather than fabricated actions.
+Sampling is timestamp-based, not frame-lockstep: reused camera frames and
+stale/reused robot samples are counted on the session so synchronization
+limitations are visible instead of being hidden.
 
 ## Remaining blockers for real OpenArm integration
 
@@ -227,13 +270,14 @@ CAN, USB or OpenArm tools. Specifically:
    standby command. If a Dora teleop dataflow is running outside Mirality, set
    `MIRALITY_ACTIVE_PROBES=false`. Pausing probes automatically while a managed
    dataflow runs is not built yet.
-6. **No safe live telemetry.** Reading position/temperature without enabling
-   torque needs the `openarm_can` Python bindings (`refresh_all`) or a Dora
-   node; neither is integrated.
+6. **No verified physical controller.** The SocketCAN observer is intentionally
+   read-only, so physical teleoperation and joint manipulation remain disabled
+   until a controller implementation owns the follower safely.
 7. **Calibration and torque state cannot be read** yet.
-8. **Camera check is presence-only.** It tests that the device node exists, not
-   that frames arrive, and it assumes udev symlinks named
-   `/dev/camera_wrist_right|left`.
+8. **Real cameras and WSL video passthrough are unverified.** Discovery uses
+   configured `/dev/camera_*` aliases plus stable sysfs/by-id identity, and
+   OpenCV verifies frames before preview/recording, but no Arducam has been
+   attached during development.
 9. **`sudo` for CAN setup.** `can_configure` needs root; in this WSL it asks
    for a password, so bringing the interface up is still a manual step.
 10. **Packaging** (installer, `mirality` launcher command) is not started.

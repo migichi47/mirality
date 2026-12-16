@@ -109,13 +109,21 @@ async def telemetry_socket(websocket: WebSocket, manager: HardwareManager = Depe
     await websocket.accept()
 
     async def send_frames() -> None:
-        latest = manager.telemetry.latest
         last_sent = None
-        if latest is not None:
-            await websocket.send_text(RobotTelemetryMessage(telemetry=latest).model_dump_json())
-            last_sent = latest.captured_at
         while True:
-            frame = await manager.telemetry.wait_for_frame(last_sent)
+            telemetry = manager.telemetry
+            latest = telemetry.latest
+            if latest is not None and (last_sent is None or latest.captured_at > last_sent):
+                await websocket.send_text(RobotTelemetryMessage(telemetry=latest).model_dump_json())
+                last_sent = latest.captured_at
+            try:
+                frame = await telemetry.wait_for_frame(last_sent)
+            except RuntimeError:
+                await asyncio.sleep(0.1)
+                if telemetry is manager.telemetry:
+                    return
+                last_sent = None
+                continue
             await websocket.send_text(RobotTelemetryMessage(telemetry=frame).model_dump_json())
             last_sent = frame.captured_at
 

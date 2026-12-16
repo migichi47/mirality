@@ -235,6 +235,207 @@ The same shared hardware diagnostics object as `/api/hardware/diagnostics`,
 exposed under the robot namespace for consumers of the robot API. It performs
 no additional probing and never initializes a control session.
 
+## GET /api/devices/readiness
+
+Central workstation readiness built from the shared hardware monitor, KER
+service, telemetry service and camera service. Device Setup, Dashboard,
+Control Robot and LeRobot Record all consume this state instead of probing
+devices independently.
+
+```json
+{
+  "mode": "hardware",
+  "simulated": false,
+  "provider": "openarm",
+  "updated_at": "2026-12-16T12:00:00Z",
+  "overall_state": "partially_ready",
+  "physical_observation": "ready",
+  "teleoperation": "unavailable",
+  "recording": "ready",
+  "ker": { "id": "ker", "label": "KER Leader", "required": true,
+           "state": "ready", "message": "…", "checks": [] },
+  "can": { "id": "can", "label": "CAN-FD", "required": true,
+           "state": "ready", "message": "…", "checks": [] },
+  "follower": { "id": "follower", "label": "OpenArm Follower",
+                "required": true, "state": "ready", "checks": [] },
+  "cameras": { "id": "cameras", "label": "Cameras", "required": false,
+               "state": "connected", "checks": [] },
+  "controller": { "id": "controller", "label": "Teleoperation Controller",
+                  "required": true, "state": "unavailable", "checks": [] },
+  "camera_devices": [],
+  "robot_connection": "connected"
+}
+```
+
+Category states are `not_checked`, `not_detected`, `connecting`, `connected`,
+`ready`, `stale`, `unavailable` and `error`. `overall_state` is
+`not_configured`, `not_ready`, `partially_ready` or `ready`.
+
+## POST /api/devices/refresh
+
+Runs genuine backend checks now: one hardware-monitor cycle, KER diagnostics
+and camera discovery. It returns the same `DeviceReadiness` body; it does not
+change a status without checking the device.
+
+## WebSocket /ws/devices
+
+Pushes `{"type":"device_readiness","readiness":{…}}` whenever the central
+snapshot changes (polled once per second server-side).
+
+## GET /api/cameras
+
+Configured and discovered cameras. Configured `/dev/camera_*` aliases are
+authoritative roles; other `/dev/video*` nodes are identified by sysfs or
+`/dev/v4l/by-*` identity and remain `unassigned` unless configured.
+
+```json
+{
+  "backend_available": true,
+  "backend_error": null,
+  "updated_at": "2026-12-16T12:00:00Z",
+  "cameras": [{
+    "id": "wrist_right",
+    "name": "Right wrist Arducam B0495",
+    "role": "wrist_right",
+    "device_path": "/dev/camera_wrist_right",
+    "stable_id": "usb-…",
+    "configured": true,
+    "required": false,
+    "present": true,
+    "state": "detected",
+    "streaming": false,
+    "fps": null,
+    "width": null,
+    "height": null,
+    "frame_count": 0,
+    "last_frame_at": null,
+    "error": null,
+    "preview_url": "/api/cameras/wrist_right/preview.mjpeg"
+  }]
+}
+```
+
+Camera states are `missing`, `detected`, `connecting`, `streaming`, `stale`
+and `error`. A detected camera is not marked streaming until a real frame has
+been received by the shared OpenCV capture.
+
+## POST /api/cameras/refresh
+
+Runs camera discovery immediately and returns `CameraSnapshot`.
+
+## GET /api/cameras/{id}/preview · /preview.jpg · /preview.mjpeg
+
+`/preview` returns a JSON body containing a base64 JPEG `data_url`,
+`captured_at`, dimensions and frame sequence. `/preview.jpg` returns one JPEG.
+`/preview.mjpeg` returns the multipart stream used by the recording page.
+All three start the shared capture and return 404 when the camera cannot
+produce a real frame; no placeholder image is generated.
+
+## WebSocket /ws/cameras
+
+Pushes the `CameraSnapshot` inventory as discovery and stream state changes.
+
+## GET /api/control/mode
+
+Current runtime provider state:
+
+```json
+{
+  "active_mode": "mujoco",
+  "startup_mode": "mujoco",
+  "provider": "openarm-mujoco",
+  "simulated": true,
+  "switching": false,
+  "can_control_physical": false,
+  "teleoperation": { "state": "unavailable", "available": false,
+                    "reason": "…", "faults": [] },
+  "last_switch_at": null,
+  "error": null
+}
+```
+
+## POST /api/control/mode
+
+Body: `{"mode":"mujoco"}` or `{"mode":"hardware"}`. Stops the old provider,
+builds the new monitor/telemetry stack and returns `OperatingModeResponse`.
+The legacy mock `simulation` startup mode is not selectable at runtime. The
+physical provider never falls back to simulation. Switching returns **409**
+while a recording session is active. This endpoint changes the state source
+only; it does not send any robot command.
+
+## GET /api/control/teleoperation · POST /start · POST /stop
+
+Reports teleoperation readiness. `POST start` currently always returns **409**
+because there is no verified physical follower controller; it also reports the
+blocking device categories from central readiness. `POST stop` returns the
+inactive session status. No endpoint can issue motor commands.
+
+## GET /api/recording/devices
+
+Devices genuinely discovered by the backend for recording:
+
+```json
+{
+  "robots": [{
+    "id": "openarm_mujoco",
+    "label": "OpenArm MuJoCo",
+    "source": "simulated",
+    "provider": "openarm-mujoco",
+    "available": true,
+    "message": "robot telemetry is available"
+  }],
+  "cameras": ["CameraDevice objects"],
+  "recording_backend_available": true,
+  "recording_backend_error": null,
+  "dataset_root": "…/data/recordings",
+  "default_fps": 10
+}
+```
+
+## POST /api/recording/sessions
+
+Creates a session. Body:
+
+```json
+{
+  "name": "pick and place demo",
+  "task": "pick and place",
+  "device_id": "openarm_follower",
+  "camera_ids": ["wrist_right", "wrist_left"],
+  "dataset_name": "openarm_demonstrations",
+  "fps": 10
+}
+```
+
+Camera ids must already exist in camera discovery. Names are validated against
+path traversal. Returns `RecordingSession` (`configured` state).
+
+## POST /api/recording/sessions/{id}/validate
+
+Verifies the video/Parquet backend, writable storage and free space, current
+robot telemetry, and that every selected camera actually produces a frame.
+Returns `RecordingValidation`; the session becomes `ready` or `failed`.
+
+## POST /api/recording/sessions/{id}/start · /stop
+
+`start` re-validates and begins synchronized sampling. `stop` cancels sampling,
+closes all video writers, writes the Parquet episode and LeRobot metadata and
+returns the final session. Reused camera frames and stale/reused robot samples
+are counted explicitly.
+
+## GET /api/recording/sessions · /sessions/{id} · /history
+
+Session state and finalized dataset history. Datasets follow LeRobot v2.1:
+
+```
+data/chunk-000/episode_000000.parquet
+videos/chunk-000/observation.images.<camera>/episode_000000.mp4
+meta/info.json
+meta/tasks.jsonl
+meta/episodes.jsonl
+meta/episodes_stats.jsonl
+```
+
 ## GET /api/simulation/status
 
 MuJoCo engine state. **409** when the backend is not in `mujoco` mode.
@@ -361,10 +562,9 @@ positions.
 
 ## Frontend usage
 
-`lib/mirality-api.ts` holds the types and request functions,
-`lib/hardware-store.ts` loads the initial state over REST, follows the
-WebSocket and reconnects every 3 s when the backend is unreachable, and
-`components/hardware/use-hardware.ts` exposes it to components. The KER
-surface mirrors this: `lib/ker-store.ts` + `components/ker/use-ker.ts`, with
-user actions (`kerDetect`, `kerPing`, `kerStreamStart`, `kerStreamStop`)
-exposed as `runKerDetect`, `runKerPing`, `startKerStream`, `stopKerStream`.
+`lib/mirality-api.ts` holds the types and request functions.
+`lib/hardware-store.ts`, `lib/telemetry-store.ts`, `lib/ker-store.ts` and
+`lib/device-store.ts` load initial state over REST, follow their WebSockets and
+reconnect when the backend is unreachable. Device Setup and the Dashboard use
+`components/devices/use-device-readiness.ts`; Control Robot additionally uses
+`/api/control/mode`; LeRobot Record uses `/api/cameras` and `/api/recording/*`.

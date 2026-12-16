@@ -172,6 +172,24 @@ const KER_FRAME = {
   raw: null,
 };
 
+const DEVICE_READINESS = {
+  mode: "simulation",
+  simulated: true,
+  provider: "mock",
+  updated_at: new Date().toISOString(),
+  overall_state: "partially_ready",
+  physical_observation: "unavailable",
+  teleoperation: "unavailable",
+  recording: "unavailable",
+  ker: { id: "ker", label: "KER Leader", required: true, state: "not_detected", message: "No KER", hint: null, checks: [] },
+  can: { id: "can", label: "CAN-FD", required: true, state: "unavailable", message: "Virtual", hint: null, checks: [] },
+  follower: { id: "follower", label: "OpenArm Follower", required: true, state: "unavailable", message: "Virtual", hint: null, checks: [] },
+  cameras: { id: "cameras", label: "Cameras", required: false, state: "unavailable", message: "No cameras", hint: null, checks: [] },
+  controller: { id: "controller", label: "Controller", required: true, state: "unavailable", message: "No controller", hint: null, checks: [] },
+  camera_devices: [],
+  robot_connection: "connected",
+};
+
 const SIM_STATUS = {
   active: true,
   state: "running",
@@ -363,6 +381,32 @@ describe("ker store", () => {
     await store.startKerStream();
     expect(store.getKerState().error).toBeTruthy();
     expect(store.getKerState().status?.phase).toBe("connected");
+    unsubscribe();
+  });
+});
+
+describe("device readiness store", () => {
+  it("loads central readiness and follows device websocket updates", async () => {
+    vi.stubGlobal("fetch", routeFetch({ "/api/devices/readiness": DEVICE_READINESS }));
+    const store = await import("@/lib/device-store");
+    const unsubscribe = store.subscribeDeviceReadiness(() => {});
+    await vi.waitFor(() => expect(store.getDeviceReadinessState().online).toBe(true));
+    expect(store.getDeviceReadinessState().readiness?.follower.state).toBe("unavailable");
+    expect(FakeWebSocket.instances[0].url).toContain("/ws/devices");
+
+    FakeWebSocket.instances[0].emit({
+      type: "device_readiness",
+      readiness: {
+        ...DEVICE_READINESS,
+        overall_state: "ready",
+        ker: { ...DEVICE_READINESS.ker, state: "ready" },
+        can: { ...DEVICE_READINESS.can, state: "ready" },
+        follower: { ...DEVICE_READINESS.follower, state: "ready" },
+      },
+    });
+    await vi.waitFor(() =>
+      expect(store.getDeviceReadinessState().readiness?.overall_state).toBe("ready"),
+    );
     unsubscribe();
   });
 });

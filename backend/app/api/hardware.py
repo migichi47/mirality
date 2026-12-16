@@ -63,7 +63,14 @@ async def hardware_socket(websocket: WebSocket, manager: HardwareManager = Depen
         snapshot = manager.snapshot
         await websocket.send_text(_message(snapshot))
         while True:
-            snapshot = await manager.monitor.wait_for_update(snapshot.version)
+            monitor = manager.monitor
+            try:
+                snapshot = await monitor.wait_for_update(snapshot.version)
+            except RuntimeError:
+                await asyncio.sleep(0.1)
+                if monitor is manager.monitor:
+                    return
+                snapshot = manager.snapshot
             await websocket.send_text(_message(snapshot))
 
     async def watch_disconnect() -> None:

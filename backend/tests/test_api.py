@@ -221,5 +221,17 @@ def test_no_endpoint_can_start_processes_or_command_the_robot(client):
         ("post", "/api/ker/ping"),
         ("post", "/api/ker/stream/start"),
         ("post", "/api/ker/stream/stop"),
+        # Device checks remain read-only; camera discovery opens no stream.
+        ("post", "/api/devices/refresh"),
+        ("post", "/api/cameras/refresh"),
+        # Mode switching swaps the telemetry provider but never commands motors.
+        ("post", "/api/control/mode"),
+        ("post", "/api/control/teleoperation/start"),
+        ("post", "/api/control/teleoperation/stop"),
+        # Recording sessions save demonstrations; they cannot command motors.
+        ("post", "/api/recording/sessions"),
+        ("post", "/api/recording/sessions/{session_id}/validate"),
+        ("post", "/api/recording/sessions/{session_id}/start"),
+        ("post", "/api/recording/sessions/{session_id}/stop"),
     }
     assert client.get("/api/processes").json() == {"processes": []}

@@ -55,7 +55,10 @@ def test_robot_telemetry_motors(sim_settings):
         assert body["can"]["interface"] == "can0"
         assert body["can"]["up"] is True
         assert len(body["cameras"]) == 2
-        assert body["cameras"][0]["present"] is True
+        # Central discovery is real even in simulation mode; without /dev
+        # camera aliases the wrist cameras are reported absent, not synthetic.
+        assert body["cameras"][0]["present"] is False
+        assert body["cameras"][0]["source"] == "unavailable"
 
 
 def test_motors_cameras_can_sub_endpoints(sim_settings):

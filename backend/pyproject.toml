@@ -9,6 +9,8 @@ dependencies = [
     "mujoco>=3.6",
     "numpy>=1.26",
     "openarm-mujoco>=2.3",
+    "opencv-python-headless>=4.10,<5",
+    "pyarrow>=18,<23",
     "uvicorn>=0.30,<1",
     "websockets>=13",
 ]

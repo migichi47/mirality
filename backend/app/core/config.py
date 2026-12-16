@@ -51,6 +51,14 @@ class Settings(BaseModel):
     sim_scenario: str = "healthy"
     camera_right_device: str = "/dev/camera_wrist_right"
     camera_left_device: str = "/dev/camera_wrist_left"
+    camera_head_stereo_device: str | None = None
+    camera_ceiling_device: str | None = None
+    camera_capture_width: int = Field(default=960, ge=160, le=3840)
+    camera_capture_height: int = Field(default=600, ge=120, le=2160)
+    camera_capture_fps: float = Field(default=30.0, ge=1.0, le=120.0)
+    recording_root: str = "data/recordings"
+    recording_fps: float = Field(default=10.0, ge=1.0, le=60.0)
+    recording_min_free_bytes: int = Field(default=500 * 1024 * 1024, ge=0)
     can_adapter_usb_id: str | None = None
     expected_motor_ids: tuple[int, ...] = EXPECTED_MOTOR_IDS
     telemetry_hz: float = Field(default=10.0, ge=1.0, le=60.0)
@@ -88,9 +96,16 @@ class Settings(BaseModel):
             raise ValueError("CAN_ADAPTER_USB_ID must be vendor:product hex, e.g. 1d50:606f")
         return value.lower()
 
-    @field_validator("camera_right_device", "camera_left_device")
+    @field_validator(
+        "camera_right_device",
+        "camera_left_device",
+        "camera_head_stereo_device",
+        "camera_ceiling_device",
+    )
     @classmethod
-    def _device_path(cls, value: str) -> str:
+    def _device_path(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         if not value.startswith("/dev/") or ".." in value:
             raise ValueError("camera devices must be paths under /dev/")
         return value
@@ -162,6 +177,14 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     take("MIRALITY_SIM_SCENARIO", "sim_scenario")
     take("CAMERA_RIGHT_DEVICE", "camera_right_device")
     take("CAMERA_LEFT_DEVICE", "camera_left_device")
+    take("CAMERA_HEAD_STEREO_DEVICE", "camera_head_stereo_device")
+    take("CAMERA_CEILING_DEVICE", "camera_ceiling_device")
+    take("MIRALITY_CAMERA_WIDTH", "camera_capture_width")
+    take("MIRALITY_CAMERA_HEIGHT", "camera_capture_height")
+    take("MIRALITY_CAMERA_FPS", "camera_capture_fps")
+    take("MIRALITY_RECORDING_ROOT", "recording_root")
+    take("MIRALITY_RECORDING_FPS", "recording_fps")
+    take("MIRALITY_RECORDING_MIN_FREE_BYTES", "recording_min_free_bytes")
     take("CAN_ADAPTER_USB_ID", "can_adapter_usb_id")
     take("MIRALITY_TELEMETRY_HZ", "telemetry_hz")
     take("MIRALITY_SIM_MAX_JOINT_SPEED", "sim_max_joint_speed")
