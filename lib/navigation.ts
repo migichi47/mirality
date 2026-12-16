@@ -9,6 +9,7 @@ import {
   Network,
   Settings,
   SlidersHorizontal,
+  Smartphone,
   Sparkles,
   type LucideIcon,
 } from "lucide-react";
@@ -34,6 +35,13 @@ export const NAV_ITEMS: NavItem[] = [
     icon: Bot,
     description:
       "Direct teleoperation and manual control interfaces for connected robots.",
+  },
+  {
+    label: "Leader Devices",
+    href: "/leader-devices",
+    icon: Smartphone,
+    description:
+      "Pair phones and manage leader devices that command the robot.",
   },
   {
     label: "Simulation",

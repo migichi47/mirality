@@ -6,6 +6,7 @@ from app.hardware.base import HardwareProvider
 from app.hardware.mock_provider import MockHardwareProvider
 from app.hardware.mujoco_provider import MujocoSimulationProvider
 from app.hardware.openarm_provider import APPROVED_EXECUTABLES, OpenArmHardwareProvider
+from app.ker.service import KERService
 from app.schemas.common import Mode
 from app.schemas.hardware import HardwareConfig
 from app.services.connection_monitor import ConnectionMonitor, Snapshot
@@ -15,7 +16,7 @@ from app.services.telemetry_service import TelemetryService
 log = get_logger("hardware")
 
 
-def build_provider(settings: Settings, processes: ProcessManager) -> HardwareProvider:
+def build_provider(settings: Settings, processes: ProcessManager, ker: KERService | None = None) -> HardwareProvider:
     """Pick the provider for the requested mode.
 
     There is intentionally no fallback: hardware mode always gets the real
@@ -26,7 +27,10 @@ def build_provider(settings: Settings, processes: ProcessManager) -> HardwarePro
         return MockHardwareProvider(settings)
     if settings.mode is Mode.MUJOCO:
         return MujocoSimulationProvider(settings)
-    return OpenArmHardwareProvider(settings, processes)
+    return OpenArmHardwareProvider(
+        settings, processes,
+        ker_stream_observer=ker.monitor_stream_outcome if ker is not None else None,
+    )
 
 
 class HardwareManager:
@@ -36,10 +40,14 @@ class HardwareManager:
         *,
         provider: HardwareProvider | None = None,
         processes: ProcessManager | None = None,
+        ker: KERService | None = None,
     ) -> None:
         self.settings = settings
         self.processes = processes or ProcessManager(APPROVED_EXECUTABLES)
-        self.provider = provider or build_provider(settings, self.processes)
+        # The KER service inspects the real machine in every mode; it never
+        # fabricates a physical device, so simulation stays unaffected.
+        self.ker = ker or KERService(settings, self.processes)
+        self.provider = provider or build_provider(settings, self.processes, ker=self.ker)
         if self.provider.simulated != settings.simulated:
             raise RuntimeError(
                 f"provider {self.provider.name!r} does not match MIRALITY_MODE={settings.mode.value}"
@@ -55,8 +63,10 @@ class HardwareManager:
         )
         await self.monitor.start()
         await self.telemetry.start()
+        await self.ker.start()
 
     async def stop(self) -> None:
+        await self.ker.aclose()
         await self.telemetry.stop()
         await self.monitor.stop()
         await self.provider.aclose()

@@ -222,6 +222,140 @@ export type RobotStateResponse = {
   updated_at: string | null;
 };
 
+// -- KER leader device -------------------------------------------------------
+
+export type KerPhase =
+  | "not_checked"
+  | "not_detected"
+  | "usb_detected"
+  | "permission_denied"
+  | "dependencies_missing"
+  | "connected"
+  | "streaming"
+  | "stream_idle"
+  | "stopped"
+  | "lost"
+  | "error";
+
+export type KerStreamState = "stopped" | "starting" | "running" | "stopping" | "failed";
+
+export type KerUsbDevice = {
+  usb_id: string;
+  name: string | null;
+  sysfs_name: string | null;
+  busnum: number | null;
+  devnum: number | null;
+  dev_node: string | null;
+  readable: boolean | null;
+  writable: boolean | null;
+  accessible: boolean | null;
+};
+
+export type KerUsbStatus = {
+  checked: boolean;
+  checked_at: string | null;
+  platform_linux: boolean | null;
+  usb_bus_visible: boolean | null;
+  lsusb_available: boolean;
+  lsusb_saw_device: boolean | null;
+  device: KerUsbDevice | null;
+  other_m5stack_id: string | null;
+  attached_usb_ids: string[];
+  hint: string | null;
+};
+
+export type KerPingResult = {
+  attempted: boolean;
+  ok: boolean | null;
+  checked_at: string | null;
+  duration_ms: number | null;
+  exit_code: number | null;
+  timed_out: boolean;
+  usb_id: string | null;
+  firmware: string | null;
+  hardware: string | null;
+  updated: string | null;
+  packet_size_bytes: number | null;
+  fields: Record<string, unknown>[];
+  firmware_matches: boolean | null;
+  error: string | null;
+};
+
+/** Leader-side KER encoder channel — NOT a follower robot joint position. */
+export type KerChannelState = {
+  id: number;
+  arm: "right" | "left";
+  joint: string;
+  angle_deg: number | null;
+};
+
+export type KerFrame = {
+  captured_at: string;
+  rate_hz: number;
+  received: number;
+  lost: number;
+  checksum_errors: number;
+  channels: KerChannelState[];
+  raw: string | null;
+};
+
+export type KerStreamStatus = {
+  state: KerStreamState;
+  pid: number | null;
+  started_at: string | null;
+  ended_at: string | null;
+  exit_code: number | null;
+  stop_requested: boolean;
+  frames_received: number;
+  rate_hz: number | null;
+  last_frame_at: string | null;
+  stale: boolean;
+  error: string | null;
+  stderr_tail: string[];
+};
+
+export type KerStatus = {
+  device: string;
+  leader: string;
+  phase: KerPhase;
+  usb: KerUsbStatus;
+  ping: KerPingResult;
+  stream: KerStreamStatus;
+  telemetry: KerFrame | null;
+  updated_at: string;
+  hint: string | null;
+};
+
+export type KerDiagnostics = {
+  generated_at: string;
+  platform_linux: boolean;
+  usb: KerUsbStatus;
+  checks: CheckReport[];
+  windows_usb_state: string;
+  setup_notes: string[];
+};
+
+export type KerSnapshotMessage = {
+  type: "ker_snapshot";
+  status: KerStatus;
+};
+
+export const fetchKerStatus = () => request<KerStatus>("/api/ker/status");
+export const fetchKerDiagnostics = () => request<KerDiagnostics>("/api/ker/diagnostics");
+
+/** Re-runs USB detection (sysfs + lsusb). Read-only. */
+export const kerDetect = () => request<KerStatus>("/api/ker/detect", { method: "POST" });
+/** Runs `openarm-ker-cli ping`. Read-only; never enables anything. */
+export const kerPing = () => request<KerPingResult>("/api/ker/ping", { method: "POST" }, 15000);
+export const kerStreamStart = () =>
+  request<KerStreamStatus>("/api/ker/stream/start", { method: "POST" });
+export const kerStreamStop = () =>
+  request<KerStreamStatus>("/api/ker/stream/stop", { method: "POST" });
+
+export function kerSocketUrl(): string {
+  return `${API_BASE_URL.replace(/^http/, "ws")}/ws/ker`;
+}
+
 // -- simulation ------------------------------------------------------------
 
 export type SimEngineState = "stopped" | "initializing" | "running" | "paused" | "fault";
@@ -253,6 +387,49 @@ export type SimCommandResponse = {
 
 export type SimCommandAction = "start" | "pause" | "resume" | "reset" | "stop";
 
+// -- leaders ---------------------------------------------------------------
+
+export type LeaderKind = "phone" | "ker";
+
+export type LeaderInfo = {
+  id: string;
+  kind: LeaderKind;
+  label: string;
+  connection: ConnectionState;
+  paired: boolean;
+  authorized: boolean;
+  streaming: boolean;
+  target: string | null;
+  owns_target: boolean;
+  paired_at: string | null;
+  last_seen_at: string | null;
+  session_expires_at: string | null;
+  revoked: boolean;
+  details: Record<string, unknown>;
+};
+
+export type AddressCandidate = {
+  address: string;
+  interface: string | null;
+  source: string;
+  note: string | null;
+};
+
+export type PairingOffer = {
+  offer_id: string;
+  code: string;
+  expires_at: string;
+  expires_in_s: number;
+  pairing_payload: string;
+  address_candidates: AddressCandidate[];
+};
+
+export type NetworkAddresses = {
+  candidates: AddressCandidate[];
+  host: string;
+  port: number;
+};
+
 const REQUEST_TIMEOUT_MS = 5000;
 
 async function request<T>(path: string, init?: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
@@ -262,7 +439,16 @@ async function request<T>(path: string, init?: RequestInit, timeoutMs = REQUEST_
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!response.ok) {
-    throw new Error(`Mirality Core responded with HTTP ${response.status} for ${path}`);
+    let detail: string | null = null;
+    try {
+      const body = (await response.json()) as { detail?: unknown };
+      detail = typeof body.detail === "string" ? body.detail : null;
+    } catch {
+      // not a JSON error body
+    }
+    throw new Error(
+      detail ?? `Mirality Core responded with HTTP ${response.status} for ${path}`,
+    );
   }
   return (await response.json()) as T;
 }
@@ -300,6 +486,25 @@ export const sendSimGripper = (command: { position?: number; action?: "open" | "
   post<SimCommandResponse>("/api/simulation/gripper", command);
 export const sendSimAction = (name: "lift" | "home") =>
   post<SimCommandResponse>("/api/simulation/action", { name });
+
+// -- leaders ---------------------------------------------------------------
+
+export const fetchLeaders = () => request<{ leaders: LeaderInfo[] }>("/api/leaders");
+
+/** Create a short-lived, single-use pairing code (dashboard side). */
+export const createPairingOffer = () =>
+  post<PairingOffer>("/api/leaders/phone/offers", {});
+
+/** Revoke a paired phone: drops its connection and invalidates its token. */
+export const revokePhoneLeader = (leaderId: string) =>
+  request<{ ok: boolean }>(`/api/leaders/phone/${leaderId}`, { method: "DELETE" });
+
+/** Drop a phone's live control socket without unpairing it. */
+export const disconnectPhoneLeader = (leaderId: string) =>
+  post<{ ok: boolean }>(`/api/leaders/phone/${leaderId}/disconnect`, {});
+
+export const fetchNetworkAddresses = () =>
+  request<NetworkAddresses>("/api/leaders/network/addresses");
 
 export function telemetrySocketUrl(): string {
   return `${API_BASE_URL.replace(/^http/, "ws")}/ws/telemetry`;

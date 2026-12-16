@@ -87,6 +87,91 @@ const TELEMETRY = {
   contacts: null,
 };
 
+const KER_STATUS = {
+  device: "openarm-ker",
+  leader: "ker",
+  phase: "connected",
+  usb: {
+    checked: true,
+    checked_at: new Date().toISOString(),
+    platform_linux: true,
+    usb_bus_visible: true,
+    lsusb_available: true,
+    lsusb_saw_device: true,
+    device: {
+      usb_id: "303a:4002",
+      name: "OpenArm KER",
+      sysfs_name: "1-2",
+      busnum: 1,
+      devnum: 3,
+      dev_node: "/dev/bus/usb/001/003",
+      readable: true,
+      writable: true,
+      accessible: true,
+    },
+    other_m5stack_id: null,
+    attached_usb_ids: ["303a:4002"],
+    hint: null,
+  },
+  ping: {
+    attempted: true,
+    ok: true,
+    checked_at: new Date().toISOString(),
+    duration_ms: 120,
+    exit_code: 0,
+    timed_out: false,
+    usb_id: "303a:4002",
+    firmware: "v1.0.0",
+    hardware: "KER-v1.0.0",
+    updated: "2025-01-01",
+    packet_size_bytes: 34,
+    fields: [],
+    firmware_matches: true,
+    error: null,
+  },
+  stream: {
+    state: "stopped",
+    pid: null,
+    started_at: null,
+    ended_at: null,
+    exit_code: null,
+    stop_requested: false,
+    frames_received: 0,
+    rate_hz: null,
+    last_frame_at: null,
+    stale: false,
+    error: null,
+    stderr_tail: [],
+  },
+  telemetry: null,
+  updated_at: new Date().toISOString(),
+  hint: null,
+};
+
+const KER_DIAGNOSTICS = {
+  generated_at: new Date().toISOString(),
+  platform_linux: true,
+  usb: KER_STATUS.usb,
+  checks: [],
+  windows_usb_state: "unknown",
+  setup_notes: [],
+};
+
+const KER_FRAME = {
+  captured_at: new Date().toISOString(),
+  rate_hz: 100.5,
+  received: 42,
+  lost: 0,
+  checksum_errors: 0,
+  channels: Array.from({ length: 16 }, (_, i) => ({
+    id: i + 1,
+    arm: i < 8 ? "right" : "left",
+    joint: i % 8 === 7 ? "GRIP" : `J${(i % 8) + 1}`,
+    angle_deg: 12.34,
+  })),
+  raw: null,
+};
+
 const SIM_STATUS = {
   active: true,
   state: "running",
@@ -184,6 +269,100 @@ describe("telemetry store", () => {
     await vi.waitFor(() =>
       expect(store.getTelemetryState().telemetry?.sim_time_s).toBe(42),
     );
+    unsubscribe();
+  });
+});
+
+describe("ker store", () => {
+  const kerRoutes = () =>
+    routeFetch({
+      "/api/ker/status": KER_STATUS,
+      "/api/ker/diagnostics": KER_DIAGNOSTICS,
+      "/api/ker/detect": KER_STATUS,
+      "/api/ker/ping": KER_STATUS.ping,
+      "/api/ker/stream/start": KER_STATUS.stream,
+      "/api/ker/stream/stop": KER_STATUS.stream,
+    });
+
+  it("loads status and follows the ker websocket", async () => {
+    vi.stubGlobal("fetch", kerRoutes());
+    const store = await import("@/lib/ker-store");
+    const unsubscribe = store.subscribeKer(() => {});
+    await vi.waitFor(() => expect(store.getKerState().backend).toBe("online"));
+    expect(store.getKerState().status?.phase).toBe("connected");
+    expect(FakeWebSocket.instances[0].url).toContain("/ws/ker");
+
+    FakeWebSocket.instances[0].emit({
+      type: "ker_snapshot",
+      status: {
+        ...KER_STATUS,
+        phase: "streaming",
+        stream: { ...KER_STATUS.stream, state: "running", pid: 1234, frames_received: 42 },
+        telemetry: KER_FRAME,
+      },
+    });
+    await vi.waitFor(() => expect(store.getKerState().status?.phase).toBe("streaming"));
+    expect(store.getKerState().status?.telemetry?.channels).toHaveLength(16);
+    expect(store.getKerState().status?.telemetry?.rate_hz).toBeCloseTo(100.5);
+    unsubscribe();
+  });
+
+  it("reports offline when the backend is unreachable", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("unreachable"); }));
+    const store = await import("@/lib/ker-store");
+    const unsubscribe = store.subscribeKer(() => {});
+    await vi.waitFor(() => expect(store.getKerState().backend).toBe("offline"));
+    expect(store.getKerState().status).toBeNull();
+    unsubscribe();
+  });
+
+  it("keeps a detected-but-unpinged device distinct from connected", async () => {
+    vi.stubGlobal(
+      "fetch",
+      routeFetch({
+        "/api/ker/status": { ...KER_STATUS, phase: "usb_detected", ping: { ...KER_STATUS.ping, attempted: false, ok: null } },
+        "/api/ker/diagnostics": KER_DIAGNOSTICS,
+      }),
+    );
+    const store = await import("@/lib/ker-store");
+    const unsubscribe = store.subscribeKer(() => {});
+    await vi.waitFor(() => expect(store.getKerState().backend).toBe("online"));
+    expect(store.getKerState().status?.phase).toBe("usb_detected");
+    expect(store.getKerState().status?.ping.ok).toBeNull();
+    unsubscribe();
+  });
+
+  it("surfaces stale telemetry flags from snapshots", async () => {
+    vi.stubGlobal("fetch", kerRoutes());
+    const store = await import("@/lib/ker-store");
+    const unsubscribe = store.subscribeKer(() => {});
+    await vi.waitFor(() => expect(store.getKerState().backend).toBe("online"));
+
+    FakeWebSocket.instances[0].emit({
+      type: "ker_snapshot",
+      status: {
+        ...KER_STATUS,
+        phase: "stream_idle",
+        stream: { ...KER_STATUS.stream, state: "running", stale: true },
+      },
+    });
+    await vi.waitFor(() => expect(store.getKerState().status?.stream.stale).toBe(true));
+    unsubscribe();
+  });
+
+  it("surfaces backend errors from actions without hiding status", async () => {
+    vi.stubGlobal("fetch", routeFetch({
+      "/api/ker/status": KER_STATUS,
+      "/api/ker/diagnostics": KER_DIAGNOSTICS,
+    }));
+    const store = await import("@/lib/ker-store");
+    const unsubscribe = store.subscribeKer(() => {});
+    await vi.waitFor(() => expect(store.getKerState().backend).toBe("online"));
+
+    // stream start is not in the route map → the backend returns an error.
+    await store.startKerStream();
+    expect(store.getKerState().error).toBeTruthy();
+    expect(store.getKerState().status?.phase).toBe("connected");
     unsubscribe();
   });
 });

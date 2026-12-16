@@ -104,12 +104,16 @@ app/
   main.py                    app factory, lifespan, CORS
   api/health.py              GET /api/health, GET /api/processes
   api/hardware.py            /api/hardware/*, /ws/hardware
+  api/ker.py                 /api/ker/*, /ws/ker — KER leader device management
+  api/leaders.py             /api/leaders/*, /ws/leaders — leader sessions (phone pairing)
   core/config.py             validated environment configuration
   core/logging.py            JSON / text structured logging
   hardware/base.py           HardwareProvider + SimulationCapable interfaces
   hardware/mock_provider.py  simulated OpenArm + KER + cameras
   hardware/openarm_provider.py  real hardware, read-only
   hardware/mujoco_provider.py   MuJoCo physics simulation provider
+  ker/                       KER subsystem: CLI parsers, USB/dependency checks, KERService
+  leaders/                   leader abstraction: phone pairing, KER projection
   simulation/engine.py       threaded MuJoCo stepper (openarm-mujoco model)
   services/connection_monitor.py  shared check loop, status derivation
   services/telemetry_service.py   shared telemetry publisher (10 Hz default)
@@ -118,6 +122,7 @@ app/
   schemas/                   Pydantic request/response models
 tests/                       95 tests, no hardware required (mujoco tests run real physics)
 docs/api.md                  API reference
+docs/ker.md                  KER device management (USB passthrough, ping, stream)
 docs/simulation.md           MuJoCo simulation guide
 docs/telemetry.md            robot state & telemetry model
 docs/wsl2-can.md             WSL2 / SocketCAN / usbipd investigation
@@ -190,11 +195,15 @@ CAN, USB or OpenArm tools. Specifically:
 - The provider refuses to build any other `openarm-can-cli` subcommand, and a
   test asserts no forbidden subcommand is ever issued.
 - The process manager only launches executables on an approved list (`ip`,
-  `openarm-can-cli`, `openarm-ker-cli`), always as an argument list, never via a
-  shell. The only physical-hardware POST endpoint is
-  `POST /api/hardware/refresh`, which re-runs the read-only checks; the
-  `/api/simulation/*` endpoints exist only in `mujoco` mode and only command
-  the virtual model.
+  `lsusb`, `openarm-can-cli`, `openarm-ker-cli`), always as an argument list,
+  never via a shell. The only physical-hardware POST endpoints are
+  `POST /api/hardware/refresh` (re-runs the read-only checks) and the KER
+  endpoints `/api/ker/detect`, `/api/ker/ping`, `/api/ker/stream/start`,
+  `/api/ker/stream/stop` — detection is read-only, and the only KER commands
+  ever issued are the documented `openarm-ker-cli ping` and `stream`
+  (see `docs/ker.md`). The `/api/leaders/*` endpoints manage phone leader
+  sessions only. The `/api/simulation/*` endpoints exist only in `mujoco` mode
+  and only command the virtual model.
 
 ## Remaining blockers for real OpenArm integration
 

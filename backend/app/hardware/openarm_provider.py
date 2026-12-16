@@ -22,7 +22,7 @@ import json
 import re
 import stat
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -38,13 +38,15 @@ from app.hardware.base import (
     Readiness,
     TelemetrySnapshot,
 )
+from app.ker.parser import parse_stream_line
 from app.schemas.common import TelemetrySource
 from app.services.process_manager import CommandResult, ExecutableNotFound
 
 IP = "ip"
+LSUSB = "lsusb"
 CAN_CLI = "openarm-can-cli"
 KER_CLI = "openarm-ker-cli"
-APPROVED_EXECUTABLES = (IP, CAN_CLI, KER_CLI)
+APPROVED_EXECUTABLES = (IP, LSUSB, CAN_CLI, KER_CLI)
 
 # Subcommands this provider is allowed to pass to openarm-can-cli.
 READ_ONLY_CAN_SUBCOMMANDS = frozenset({"show_param"})
@@ -61,9 +63,6 @@ WSL_DOC = "backend/docs/wsl2-can.md"
 
 _MOTOR_SECTION_RE = re.compile(r"MOTOR ID: 0x([0-9a-fA-F]+)")
 _CTRL_MODE_RE = re.compile(r"^Control Mode\s.*?(\d+ \(\w+\))\s*$", re.MULTILINE)
-_KER_STREAM_RE = re.compile(
-    r"^(?P<rate>\d+(?:\.\d+)?)Hz recv=(?P<recv>\d+) lost=(?P<lost>\d+) badsum=(?P<badsum>\d+) angles=\[(?P<angles>.*)\]"
-)
 
 
 class CommandRunner(Protocol):
@@ -133,6 +132,7 @@ class OpenArmHardwareProvider(HardwareProvider):
         dev_root: Path = Path("/dev"),
         platform: str = sys.platform,
         require_char_device: bool = True,
+        ker_stream_observer: Callable[[], CheckOutcome | None] | None = None,
     ) -> None:
         self._settings = settings
         self._runner = runner
@@ -140,6 +140,10 @@ class OpenArmHardwareProvider(HardwareProvider):
         self._dev = dev_root
         self._is_linux = platform.startswith("linux")
         self._require_char_device = require_char_device
+        # When a managed `openarm-ker-cli stream` is running it holds the USB
+        # device; the observer reports its state so the periodic probe does
+        # not launch a second, conflicting stream process.
+        self._ker_stream_observer = ker_stream_observer
         self._last_motors: list[MotorReading] = []
         self._last_motor_probe_at: datetime | None = None
 
@@ -426,6 +430,10 @@ class OpenArmHardwareProvider(HardwareProvider):
     async def probe_leader_streaming(self) -> CheckOutcome:
         if not self._is_linux:
             return self._not_linux()
+        if self._ker_stream_observer is not None:
+            managed = self._ker_stream_observer()
+            if managed is not None:
+                return managed
         if not self._settings.active_probes:
             return CheckOutcome.unknown(
                 "KER stream probing is disabled (MIRALITY_ACTIVE_PROBES=false); streaming is not verified",
@@ -438,14 +446,13 @@ class OpenArmHardwareProvider(HardwareProvider):
                 error=str(exc), hint="uv pip install openarm_ker",
             )
 
-        frames = [m for line in result.stdout.splitlines() if (m := _KER_STREAM_RE.match(line.strip()))]
-        if frames and int(frames[-1]["recv"]) > 0:
+        frames = [f for line in result.stdout.splitlines() if (f := parse_stream_line(line))]
+        if frames and frames[-1].received > 0:
             last = frames[-1]
-            channels = len([a for a in last["angles"].split(",") if a.strip()])
             return CheckOutcome.ok(
-                f"KER is streaming encoder data ({last['rate']} Hz, {channels} channels)",
-                rate_hz=float(last["rate"]), received=int(last["recv"]), lost=int(last["lost"]),
-                checksum_errors=int(last["badsum"]), channels=channels,
+                f"KER is streaming encoder data ({last.rate_hz} Hz, {len(last.channels)} channels)",
+                rate_hz=last.rate_hz, received=last.received, lost=last.lost,
+                checksum_errors=last.checksum_errors, channels=len(last.channels),
             )
         if not result.timed_out and result.exit_code not in (0, None):
             return CheckOutcome.fail(

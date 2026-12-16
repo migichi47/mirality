@@ -271,9 +271,81 @@ an `Origin` outside `MIRALITY_CORS_ORIGINS` are refused.
 }
 ```
 
+## GET /api/ker/status
+
+Current known KER leader-device state. Issues no device commands — it returns
+the last snapshot built by `KERService` from detection, ping, and the managed
+stream.
+
+```json
+{
+  "device": "openarm-ker", "leader": "ker", "phase": "connected",
+  "usb": {
+    "checked": true, "platform_linux": true, "usb_bus_visible": true,
+    "lsusb_available": true, "lsusb_saw_device": true,
+    "device": { "usb_id": "303a:4002", "dev_node": "/dev/bus/usb/001/003",
+                "accessible": true, "...": "..." },
+    "attached_usb_ids": ["303a:4002"], "hint": null, "...": "..."
+  },
+  "ping": { "attempted": true, "ok": true, "firmware": "v1.0.0",
+            "hardware": "KER-v1.0.0", "firmware_matches": true, "...": "..." },
+  "stream": { "state": "stopped", "pid": null, "frames_received": 0,
+              "stale": false, "...": "..." },
+  "telemetry": null,
+  "updated_at": "2026-12-16T06:00:00Z",
+  "hint": "The KER answers. Start encoder streaming, then press the green button…"
+}
+```
+
+`phase` is the coarse user-facing state: `not_checked`, `not_detected`,
+`usb_detected`, `permission_denied`, `dependencies_missing`, `connected`
+(ping succeeded), `streaming`, `stream_idle` (running, no frames — press the
+KER's green button), `stopped`, `lost`, `error`.
+
+## GET /api/ker/diagnostics
+
+Dependency, USB, permission and CLI checks (all read-only, none privileged):
+`platform`, `lsusb`, `usb_enumeration`, `libusb`, `ker_cli`, `python_env`,
+`udev_rule`, `device_permissions`, plus `setup_notes` with remediation steps.
+`windows_usb_state` is always `"unknown"` — the backend cannot inspect Windows.
+
+## POST /api/ker/detect
+
+Re-runs USB detection (sysfs scan + `lsusb` + device-node permissions) and
+returns the updated `KerStatus`. Never binds or attaches anything.
+
+## POST /api/ker/ping
+
+Runs `openarm-ker-cli ping` and returns `KerPingResult` (exit code, duration,
+firmware/hardware versions, `ok`, `error`). **409** while the managed stream
+holds the device. A visible USB device is never "connected" without `ok: true`.
+
+## POST /api/ker/stream/start · /stop
+
+Start/stop the single managed `openarm-ker-cli stream` process. `start`
+re-runs detection and requires Linux + device present + node accessible +
+CLI installed (**503** otherwise, **409** if already running, **503** if the
+process exits immediately). `stop` answers **409** when nothing is running.
+Both return `KerStreamStatus`.
+
+## WebSocket /ws/ker
+
+Sends `{"type":"ker_snapshot","status":{…KerStatus}}` on connect and after
+every state change (detection, ping, stream state, each parsed encoder frame).
+Same origin rules as `/ws/hardware`.
+
+`status.telemetry` is the latest `KerFrame`: `rate_hz`, `received`, `lost`,
+`checksum_errors`, and 16 `channels` — leader-side KER encoder measurements
+(right arm IDs 1–8, left arm 9–16, channel 8 = gripper trigger), `angle_deg`
+in degrees, `null` when unavailable. These are **not** follower robot joint
+positions.
+
 ## Frontend usage
 
 `lib/mirality-api.ts` holds the types and request functions,
 `lib/hardware-store.ts` loads the initial state over REST, follows the
 WebSocket and reconnects every 3 s when the backend is unreachable, and
-`components/hardware/use-hardware.ts` exposes it to components.
+`components/hardware/use-hardware.ts` exposes it to components. The KER
+surface mirrors this: `lib/ker-store.ts` + `components/ker/use-ker.ts`, with
+user actions (`kerDetect`, `kerPing`, `kerStreamStart`, `kerStreamStop`)
+exposed as `runKerDetect`, `runKerPing`, `startKerStream`, `stopKerStream`.

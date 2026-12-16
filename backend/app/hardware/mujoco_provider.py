@@ -237,6 +237,11 @@ class MujocoSimulationProvider(HardwareProvider, SimulationCapable):
         self.engine.set_targets(targets)
         return await self.sim_status()
 
+    async def sim_set_joint(self, index: int, position: float) -> SimulationStatus:
+        await self._ensure_engine()
+        self.engine.set_joint(index, position)
+        return await self.sim_status()
+
     async def sim_set_gripper(
         self, position: float | None = None, action: str | None = None
     ) -> SimulationStatus:

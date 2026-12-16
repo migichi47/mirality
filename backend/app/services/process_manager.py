@@ -17,7 +17,7 @@ import shutil
 import signal
 import time
 from collections import deque
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -256,7 +256,15 @@ class ProcessManager:
         *,
         env: Mapping[str, str] | None = None,
         timeout: float | None = None,
+        on_stdout: Callable[[str], None] | None = None,
+        on_stderr: Callable[[str], None] | None = None,
     ) -> ProcessInfo:
+        """Start a supervised long-running process.
+
+        ``on_stdout``/``on_stderr`` are optional synchronous callbacks invoked
+        with each complete output line as it arrives (the lines are also kept
+        in the ring buffers for ``output()``).
+        """
         if not _NAME_RE.fullmatch(name):
             raise ProcessError(f"invalid process name {name!r}")
         command = self._validate(argv)
@@ -274,8 +282,8 @@ class ProcessManager:
             stderr=deque(maxlen=self._max_output_lines),
         )
         managed.pumps = [
-            asyncio.create_task(self._pump(proc.stdout, managed.stdout)),
-            asyncio.create_task(self._pump(proc.stderr, managed.stderr)),
+            asyncio.create_task(self._pump(proc.stdout, managed.stdout, on_stdout)),
+            asyncio.create_task(self._pump(proc.stderr, managed.stderr, on_stderr)),
         ]
         managed.supervisor = asyncio.create_task(self._supervise(managed, timeout))
         self._managed[name] = managed
@@ -283,7 +291,11 @@ class ProcessManager:
         return managed.info()
 
     @staticmethod
-    async def _pump(stream: asyncio.StreamReader | None, sink: deque[str]) -> None:
+    async def _pump(
+        stream: asyncio.StreamReader | None,
+        sink: deque[str],
+        on_line: Callable[[str], None] | None = None,
+    ) -> None:
         if stream is None:
             return
         while True:
@@ -293,7 +305,13 @@ class ProcessManager:
                 continue
             if not line:
                 return
-            sink.append(line.decode("utf-8", errors="replace").rstrip("\r\n"))
+            text = line.decode("utf-8", errors="replace").rstrip("\r\n")
+            sink.append(text)
+            if on_line is not None:
+                try:
+                    on_line(text)
+                except Exception:
+                    log.exception("process output callback failed")
 
     async def _supervise(self, managed: _Managed, timeout: float | None) -> None:
         try:

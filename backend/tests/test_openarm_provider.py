@@ -95,7 +95,9 @@ async def test_nothing_attached_reports_disconnected_never_simulated(hw_settings
     assert snapshot.status.robot.calibrated is None and snapshot.status.robot.enabled is None
     assert snapshot.status.leader.connected is False
     assert snapshot.status.cameras.right is False and snapshot.status.cameras.left is False
-    assert snapshot.diagnostics.tools == {"ip": False, "openarm-can-cli": False, "openarm-ker-cli": False}
+    assert snapshot.diagnostics.tools == {
+        "ip": False, "lsusb": False, "openarm-can-cli": False, "openarm-ker-cli": False,
+    }
 
     checks = checks_of(snapshot)
     assert checks["can_adapter"].status is CheckStatus.FAIL

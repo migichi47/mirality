@@ -156,6 +156,9 @@ class SimulationCapable(ABC):
     async def sim_set_targets(self, targets: list[float]) -> SimulationStatus: ...
 
     @abstractmethod
+    async def sim_set_joint(self, index: int, position: float) -> SimulationStatus: ...
+
+    @abstractmethod
     async def sim_set_gripper(
         self, position: float | None = None, action: str | None = None
     ) -> SimulationStatus: ...
