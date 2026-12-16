@@ -338,18 +338,25 @@ function ModeSelector({ status, onSwitch, busy }: {
 }) {
   const active = status?.active_mode;
   return (
-    <section className="rounded-2xl border border-border bg-surface p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <Cpu className="size-4 text-muted" aria-hidden="true" />
+    <section className="rounded-2xl border-2 border-primary/50 bg-primary/5 p-5 shadow-[0_0_0_1px_rgba(20,184,166,0.08)]">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="flex size-10 items-center justify-center rounded-xl border border-primary/40 bg-primary/10">
+            <Cpu className="size-5 text-primary" aria-hidden="true" />
+          </div>
           <div>
-            <h2 className="text-sm font-semibold text-foreground">Operating mode</h2>
+            <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-primary">
+              Robot source
+            </p>
+            <h2 className="mt-1 text-base font-semibold text-foreground">
+              Choose Simulation or Physical OpenArm
+            </h2>
             <p className="mt-0.5 text-xs text-muted">
               Active provider: {status?.provider ?? "checking"}{status?.switching ? " · switching" : ""}
             </p>
           </div>
         </div>
-        <div className="inline-flex rounded-xl border border-border bg-surface-2 p-1" role="group" aria-label="Operating mode">
+        <div className="grid min-w-full grid-cols-1 gap-2 rounded-xl border border-primary/30 bg-surface p-1.5 sm:min-w-[22rem] sm:grid-cols-2" role="group" aria-label="Robot source">
           {([
             ["mujoco", "Simulation", "MuJoCo physics"],
             ["hardware", "Physical OpenArm", "Measured CAN telemetry"],
@@ -360,12 +367,14 @@ function ModeSelector({ status, onSwitch, busy }: {
               disabled={busy || status?.switching}
               onClick={() => onSwitch(mode)}
               aria-pressed={active === mode}
-              className={`rounded-lg px-4 py-2 text-left transition-colors disabled:opacity-50 ${
-                active === mode ? "bg-primary text-primary-foreground" : "text-muted hover:text-foreground"
+              className={`rounded-lg px-5 py-3 text-left transition-colors disabled:opacity-50 ${
+                active === mode
+                  ? "bg-primary text-primary-foreground shadow-sm"
+                  : "bg-surface-2 text-muted hover:bg-primary/10 hover:text-foreground"
               }`}
             >
               <span className="block text-sm font-semibold">{labelText}</span>
-              <span className="block text-[11px] opacity-80">{description}</span>
+              <span className="mt-0.5 block text-[11px] opacity-80">{description}</span>
             </button>
           ))}
         </div>

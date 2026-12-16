@@ -33,10 +33,10 @@ const WORKFLOW = [
   },
   {
     step: "03",
-    title: "Choose an operating mode",
+    title: "Choose the robot source",
     href: "/control-robot",
     action: "Open Control Robot",
-    body: "Select Simulation for MuJoCo control or Physical OpenArm for read-only measured hardware telemetry.",
+    body: "Use the prominent Robot source control to select Simulation for MuJoCo control or Physical OpenArm for read-only measured hardware telemetry.",
   },
   {
     step: "04",
