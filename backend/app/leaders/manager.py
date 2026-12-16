@@ -3,7 +3,7 @@
 The routing table is deliberately tiny: leaders may only command targets they
 are explicitly allowed to reach. Today the only permitted route is
 
-    phone → mujoco
+    KER → mujoco
 
 Requesting a physical target (``openarm``, ``hardware``, ``physical``) is
 rejected with an informative error — leader commands can never reach CAN,
@@ -16,7 +16,6 @@ receives telemetry but its commands are rejected until it successfully
 """
 
 import asyncio
-from enum import StrEnum
 
 from app.core.config import Settings
 from app.core.logging import get_logger
@@ -42,8 +41,7 @@ _TARGET_ALIASES = {
 
 # The routing table: leader kind → targets it may command.
 _ALLOWED_TARGETS: dict[LeaderKind, frozenset[str]] = {
-    LeaderKind.PHONE: frozenset({TARGET_MUJOCO}),
-    LeaderKind.KER: frozenset({TARGET_MUJOCO, TARGET_PHYSICAL}),
+    LeaderKind.KER: frozenset({TARGET_MUJOCO}),
 }
 
 
@@ -108,7 +106,7 @@ class LeaderManager:
         if normalized == TARGET_PHYSICAL:
             raise RoutingError(
                 "physical robot control is not available to leaders in this deployment — "
-                "phone commands may only target the MuJoCo simulation"
+                "leader commands may only target the MuJoCo simulation"
             )
         if normalized not in _ALLOWED_TARGETS.get(kind, frozenset()):
             raise RoutingError(f"{kind.value} leaders may not command target {normalized!r}")

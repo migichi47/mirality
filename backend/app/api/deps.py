@@ -21,17 +21,5 @@ def get_ker_ws(websocket: WebSocket) -> KERService:
     return websocket.app.state.hardware.ker
 
 
-def get_hardware(request: Request) -> HardwareManager:
-    return request.app.state.hardware
-
-
-def get_hardware_ws(websocket: WebSocket) -> HardwareManager:
-    return websocket.app.state.hardware
-
-
 def get_leaders(request: Request) -> LeaderManager:
     return request.app.state.leaders
-
-
-def get_leaders_ws(websocket: WebSocket) -> LeaderManager:
-    return websocket.app.state.leaders

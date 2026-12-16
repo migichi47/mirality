@@ -1,4 +1,4 @@
-"""Read-only adapter that lists the KER device alongside phone leaders.
+"""Read-only adapter that lists the deployment's KER leader device.
 
 The KER stays fully independent: it is detected, pinged and streamed by
 ``KERService`` through ``openarm-ker-cli``, and this adapter only projects its
@@ -34,7 +34,7 @@ class KerLeaderAdapter(LeaderProvider):
             kind=LeaderKind.KER,
             label="KER leader arm",
             connection=ConnectionState.CONNECTED if connected else ConnectionState.DISCONNECTED,
-            # The KER is the deployment's built-in leader: no Mirality pairing
+            # The KER is the deployment's built-in leader: no Mirality session
             # or token is involved, and its stream is its own.
             paired=True,
             authorized=True,

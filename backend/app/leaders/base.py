@@ -1,7 +1,7 @@
 """Common contract every leader provider implements.
 
 A leader provider manages one family of leader devices: their identity,
-pairing/authorization state, live connections and disconnect handling. It
+authorization state, live connections and disconnect handling. It
 never talks to robot hardware — commands are applied by the ``LeaderManager``
 through the routing table once the provider has accepted them.
 """
@@ -16,7 +16,6 @@ from app.schemas.common import ConnectionState
 
 
 class LeaderKind(StrEnum):
-    PHONE = "phone"
     KER = "ker"
 
 
@@ -41,7 +40,7 @@ class LeaderInfo(BaseModel):
 
 
 class LeaderProvider(ABC):
-    """One family of leader devices (phone PWA, KER, ...)."""
+    """One family of leader devices."""
 
     kind: LeaderKind
 

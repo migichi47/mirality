@@ -55,13 +55,6 @@ class Settings(BaseModel):
     expected_motor_ids: tuple[int, ...] = EXPECTED_MOTOR_IDS
     telemetry_hz: float = Field(default=10.0, ge=1.0, le=60.0)
     sim_max_joint_speed: float = Field(default=1.0, gt=0, le=10.0)
-    # Phone-leader pairing and sessions.
-    pairing_code_ttl_s: float = Field(default=120.0, ge=10, le=3600)
-    pairing_max_attempts: int = Field(default=5, ge=1, le=100)
-    pairing_rate_per_minute: int = Field(default=10, ge=1, le=600)
-    phone_session_ttl_s: float = Field(default=2_592_000.0, ge=60, le=31_536_000)
-    phone_command_hz: float = Field(default=30.0, ge=1, le=120)
-    leader_store_path: str = "~/.mirality/leaders.json"
 
     @field_validator("robot")
     @classmethod
@@ -170,12 +163,6 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     take("CAN_ADAPTER_USB_ID", "can_adapter_usb_id")
     take("MIRALITY_TELEMETRY_HZ", "telemetry_hz")
     take("MIRALITY_SIM_MAX_JOINT_SPEED", "sim_max_joint_speed")
-    take("MIRALITY_PAIRING_TTL_S", "pairing_code_ttl_s")
-    take("MIRALITY_PAIRING_MAX_ATTEMPTS", "pairing_max_attempts")
-    take("MIRALITY_PAIRING_RATE_PER_MINUTE", "pairing_rate_per_minute")
-    take("MIRALITY_PHONE_SESSION_TTL_S", "phone_session_ttl_s")
-    take("MIRALITY_PHONE_COMMAND_HZ", "phone_command_hz")
-    take("MIRALITY_LEADER_STORE", "leader_store_path")
 
     if (raw := env.get("MIRALITY_ACTIVE_PROBES")) is not None and raw.strip():
         values["active_probes"] = _parse_bool("MIRALITY_ACTIVE_PROBES", raw)

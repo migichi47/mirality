@@ -31,9 +31,7 @@ def create_app(
     if leaders is None:
         leaders = LeaderManager(settings, manager)
         from app.leaders.ker_adapter import KerLeaderAdapter
-        from app.leaders.phone.service import PhoneLeaderProvider
 
-        leaders.register(PhoneLeaderProvider(settings))
         leaders.register(KerLeaderAdapter(manager.ker))
 
     @asynccontextmanager
@@ -76,5 +74,4 @@ def create_app(
     app.include_router(ker_api.router)
     app.include_router(ker_api.ws_router)
     app.include_router(leaders_api.router)
-    app.include_router(leaders_api.ws_router)
     return app
