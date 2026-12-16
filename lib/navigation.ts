@@ -4,6 +4,7 @@ import {
   Boxes,
   BrainCircuit,
   Camera,
+  CircleHelp,
   Database,
   LayoutDashboard,
   Network,
@@ -122,6 +123,13 @@ export const ADVANCED_NAV_ITEMS: NavItem[] = [
     icon: Network,
     description:
       "Configure network interfaces, connectivity, and robot discovery.",
+  },
+  {
+    label: "Guide",
+    href: "/guide",
+    icon: CircleHelp,
+    description:
+      "Operator manual, workflow instructions, safety notes, and troubleshooting.",
   },
 ];
 

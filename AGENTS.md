@@ -26,3 +26,4 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - `MIRALITY_MODE=mujoco` runs the MuJoCo simulation (openarm-mujoco package, pedestal scene). `/api/simulation/*` endpoints 409 in other modes; sim commands never reach CAN.
 - Frontend tests: `npm test` (vitest, node env). Robot model assets for the 3D viewport live in `public/models/`.
 - Frontend talks to the backend only through `lib/mirality-api.ts`, `lib/hardware-store.ts`, `lib/telemetry-store.ts` and `lib/simulation-store.ts`.
+- Keep the `/guide` page (`components/guide/user-guide.tsx`) current whenever user-facing workflows, navigation, APIs, hardware capabilities, safety constraints, or limitations change. Guide is the final sidebar tab and must break down how to use the app in plain operator language, including what is available, what is read-only, and what is not supported yet.

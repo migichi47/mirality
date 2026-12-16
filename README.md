@@ -17,7 +17,9 @@ The primary navigation is organized around four pages:
    recording, and LeRobot v2.1 dataset history.
 
 Existing calibration, leader-device, dataset, AI, network, camera, admin and
-API pages remain available under the sidebar's **Advanced** section.
+API pages remain available under the sidebar's **Advanced** section. The
+bottom-most **Guide** tab contains the in-app operator manual, workflow
+instructions, safety notes, and troubleshooting.
 
 ## Run
 
