@@ -1,7 +1,6 @@
 import {
   BookOpen,
   Bot,
-  Boxes,
   BrainCircuit,
   Camera,
   CircleHelp,
@@ -60,13 +59,6 @@ export const ADVANCED_NAV_ITEMS: NavItem[] = [
     icon: Watch,
     description:
       "Monitor the KER leader arm and its connection state.",
-  },
-  {
-    label: "Simulation",
-    href: "/simulation",
-    icon: Boxes,
-    description:
-      "MuJoCo physics simulation of the OpenArm 2.0 with a live 3D viewport.",
   },
   {
     label: "Browse Datasets",

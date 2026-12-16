@@ -16,4 +16,8 @@ describe("sidebar navigation", () => {
     expect(ALL_NAV_ITEMS.at(-1)?.href).toBe("/guide");
     expect(getNavItem("/guide")?.label).toBe("Guide");
   });
+
+  it("does not expose the consolidated standalone simulation page", () => {
+    expect(ALL_NAV_ITEMS.some((item) => item.href === "/simulation")).toBe(false);
+  });
 });

@@ -562,8 +562,6 @@ export function ControlRobotDashboard() {
         </div>
       )}
 
-      <JointTelemetry />
-
       {activeMode === "mujoco" ? (
         <SimPanel />
       ) : activeMode === "hardware" ? (
@@ -575,6 +573,8 @@ export function ControlRobotDashboard() {
           onStop={() => void teleoperationAction("stop")}
         />
       ) : null}
+
+      <JointTelemetry />
 
       <div className="grid gap-6 xl:grid-cols-3">
         <CommandMeasurementCard telemetry={telemetry} />

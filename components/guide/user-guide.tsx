@@ -325,8 +325,9 @@ curl -X POST http://127.0.0.1:8765/api/control/mode \\
       <GuideSection icon={LayoutDashboard} title="Where advanced pages fit">
         <p className="text-xs leading-relaxed text-muted">
           The four operational pages remain primary. Calibration, leader-device detail,
-          camera overview, datasets, simulation detail, network management, AI pages,
-          administration, and API documentation remain under Advanced. Use
+          camera overview, datasets, network management, AI pages, administration,
+          and API documentation remain under Advanced. Simulation controls live inside
+          Control Robot. Use
           <InlineLink href="/api-documentation"> API Documentation </InlineLink>
           for endpoint-level integration details.
         </p>
