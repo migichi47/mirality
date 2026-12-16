@@ -107,6 +107,8 @@ export type MotorState = {
   acceleration_rad_s2: number | null;
   torque_nm: number | null;
   control: number | null;
+  commanded_position_rad: number | null;
+  position_error_rad: number | null;
   temperature_mos_c: number | null;
   temperature_rotor_c: number | null;
   fault: string | null;

@@ -358,7 +358,7 @@ class ReadOnlyCanObserver:
 
     def snapshot(self) -> CanObservation:
         if self._socket is None:
-            state = "error" if self._error else ("disabled" if not self.active_refresh else "connecting")
+            state = "error" if self._error else "connecting"
         else:
             state = "listening"
         return CanObservation(

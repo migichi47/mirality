@@ -34,7 +34,7 @@ export const NAV_ITEMS: NavItem[] = [
     href: "/control-robot",
     icon: Bot,
     description:
-      "Direct teleoperation and manual control interfaces for connected robots.",
+      "Read-only robot visualization, measured telemetry, hardware status, and camera state.",
   },
   {
     label: "Leader Devices",

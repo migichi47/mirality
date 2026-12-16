@@ -22,6 +22,14 @@ def test_robot_state_fields(sim_settings):
         assert body["calibration_state"] == "uncalibrated"
         assert body["motors_responding"] == 8
         assert body["motors_expected"] == 8
+        assert body["measurement_state"] in ("available", "unavailable")
+
+        status = client.get("/api/robot/status")
+        assert status.status_code == 200
+        assert status.json()["source"] == "simulated"
+        diagnostics = client.get("/api/robot/diagnostics")
+        assert diagnostics.status_code == 200
+        assert diagnostics.json()["provider"] == "mock"
 
 
 def test_robot_telemetry_motors(sim_settings):
@@ -52,9 +60,16 @@ def test_robot_telemetry_motors(sim_settings):
 
 def test_motors_cameras_can_sub_endpoints(sim_settings):
     with TestClient(create_app(sim_settings)) as client:
+        client.post("/api/hardware/refresh")
+        deadline = time.monotonic() + 2.0
+        while True:
+            can = client.get("/api/robot/can").json()
+            if can["bitrate"] is not None or time.monotonic() >= deadline:
+                break
+            time.sleep(0.05)
         assert len(client.get("/api/robot/motors").json()) == 8
         assert len(client.get("/api/robot/cameras").json()) == 2
-        assert client.get("/api/robot/can").json()["bitrate"] == 1_000_000
+        assert can["bitrate"] == 1_000_000
 
 
 def test_hardware_mode_telemetry_is_honest(hw_settings):
@@ -71,7 +86,12 @@ def test_hardware_mode_telemetry_is_honest(hw_settings):
     provider = OpenArmHardwareProvider(hw_settings, runner=_NoRunner())
     with TestClient(create_app(hw_settings, provider=provider)) as client:
         client.post("/api/hardware/refresh")
-        body = client.get("/api/robot/telemetry").json()
+        deadline = time.monotonic() + 2.0
+        while True:
+            body = client.get("/api/robot/telemetry").json()
+            if body["connection"] != "connecting" or time.monotonic() >= deadline:
+                break
+            time.sleep(0.05)
         assert body["simulated"] is False
         assert body["source"] == "physical"
         assert body["connection"] in ("disconnected", "unknown")

@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Local Python virtual environments are never frontend source.
+    "**/.venv/**",
   ]),
 ]);
 

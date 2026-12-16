@@ -118,8 +118,9 @@ Check `status`:
 
 `motors[]` entries: `id`, `joint` (`J1`…`J7`, `J8 (gripper)`), `detected`,
 `responding`, `position_rad`, `velocity_rad_s`, `torque_nm`,
-`temperature_mos_c`, `temperature_rotor_c`, `fault`. Telemetry fields are
-populated in simulation only; in hardware mode they are `null`.
+`temperature_mos_c`, `temperature_rotor_c`, `fault`. In hardware mode these
+are read-only STATE feedback values when the physical CAN observer has decoded
+a response; before the first response they are `null`, never zero.
 
 `tools` reports which external programs were found (hardware mode).
 
@@ -151,10 +152,11 @@ Runs one monitoring cycle immediately, including the rate-limited probes, and
 returns the diagnostics body. Read-only towards the robot. In hardware mode it
 can take several seconds (motor register read, 3 s KER stream window).
 
-## GET /api/robot/state
+## GET /api/robot/status
 
-Structured robot state — connection, operational and calibration state are
-distinct fields.
+Structured robot status — connection, measurement freshness, operational and
+calibration state are distinct fields. `/api/robot/state` remains as a
+compatibility alias.
 
 ```json
 {
@@ -162,6 +164,9 @@ distinct fields.
   "simulated": true,
   "provider": "openarm-mujoco",
   "source": "simulated",
+  "measurement_state": "available",
+  "measurement_error": null,
+  "last_measured_at": "2026-12-15T15:31:55Z",
   "connection": "connected",
   "operational": "ready",
   "calibration_state": "calibrated",
@@ -179,6 +184,9 @@ distinct fields.
 `fault`, `emergency_stopped`, `unknown`.
 `calibration_state`: `calibrated`, `uncalibrated`, `calibrating`,
 `calibration_required`, `unknown`.
+`measurement_state`: `not_checked`, `connecting`, `available`, `stale`,
+`unavailable` or `error`. `last_measured_at` is the newest per-motor feedback
+timestamp, not the time the REST response was generated.
 
 ## GET /api/robot/telemetry
 
@@ -189,6 +197,10 @@ Full telemetry frame (also the WS payload). `null` = not measured.
   "mode": "mujoco",
   "source": "simulated",
   "captured_at": "2026-12-15T15:31:55Z",
+  "measurement_state": "available",
+  "measurement_error": null,
+  "last_measured_at": "2026-12-15T15:31:55Z",
+  "stale_after_s": 1.0,
   "connection": "connected",
   "operational": "operating",
   "motors": [
@@ -197,6 +209,7 @@ Full telemetry frame (also the WS payload). `null` = not measured.
       "enabled": true,
       "position_rad": 0.3001, "velocity_rad_s": 0.42, "acceleration_rad_s2": 3.1,
       "torque_nm": 0.82, "control": 0.31,
+      "commanded_position_rad": 0.31, "position_error_rad": 0.0099,
       "temperature_mos_c": null, "temperature_rotor_c": null,
       "fault": null, "last_feedback_at": "2026-12-15T15:31:55Z",
       "source": "simulated"
@@ -215,6 +228,12 @@ Full telemetry frame (also the WS payload). `null` = not measured.
 ## GET /api/robot/motors · /api/robot/cameras · /api/robot/can
 
 The matching slices of the telemetry frame.
+
+## GET /api/robot/diagnostics
+
+The same shared hardware diagnostics object as `/api/hardware/diagnostics`,
+exposed under the robot namespace for consumers of the robot API. It performs
+no additional probing and never initializes a control session.
 
 ## GET /api/simulation/status
 

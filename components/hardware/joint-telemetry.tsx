@@ -7,7 +7,7 @@
  */
 
 import { useTelemetry } from "@/components/simulation/use-simulation";
-import type { MotorTelemetry, TelemetrySource } from "@/lib/mirality-api";
+import type { MeasurementState, MotorTelemetry, TelemetrySource } from "@/lib/mirality-api";
 import { Activity } from "lucide-react";
 
 const SOURCE_CONFIG: Record<TelemetrySource, { label: string; className: string }> = {
@@ -29,7 +29,19 @@ function cell(value: number | null | undefined, digits = 3): string {
   return value === null || value === undefined ? "—" : value.toFixed(digits);
 }
 
-function MotorRow({ motor }: { motor: MotorTelemetry }) {
+function availability(motor: MotorTelemetry, measurementState: MeasurementState): string {
+  if (motor.position_rad === null) return "unavailable";
+  if (!motor.responding) return measurementState === "stale" ? "stale" : "not responding";
+  return "measured";
+}
+
+function jointStatus(motor: MotorTelemetry): string {
+  if (motor.fault) return motor.fault;
+  if (motor.enabled === null) return "unknown";
+  return motor.enabled ? "torque enabled" : "torque disabled";
+}
+
+function MotorRow({ motor, measurementState }: { motor: MotorTelemetry; measurementState: MeasurementState }) {
   const dead = !motor.responding;
   return (
     <tr className={dead ? "opacity-50" : undefined}>
@@ -40,9 +52,10 @@ function MotorRow({ motor }: { motor: MotorTelemetry }) {
       <td className="py-2 pr-3 text-right font-mono text-muted">
         {cell(motor.temperature_mos_c, 1)}
       </td>
-      <td className="py-2 text-right font-mono text-muted">
-        {motor.enabled === null ? "—" : motor.enabled ? "on" : "off"}
+      <td className="py-2 pr-3 text-right font-mono text-muted">
+        {availability(motor, measurementState)}
       </td>
+      <td className="py-2 text-right font-mono text-muted">{jointStatus(motor)}</td>
     </tr>
   );
 }
@@ -89,12 +102,13 @@ export function JointTelemetry() {
                 <th className="py-1.5 pr-3 text-right font-medium">Vel (rad/s)</th>
                 <th className="py-1.5 pr-3 text-right font-medium">Torque (Nm)</th>
                 <th className="py-1.5 pr-3 text-right font-medium">MOS (°C)</th>
-                <th className="py-1.5 text-right font-medium">Torque en.</th>
+                <th className="py-1.5 pr-3 text-right font-medium">Data</th>
+                <th className="py-1.5 text-right font-medium">Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/60">
               {telemetry.motors.map((motor) => (
-                <MotorRow key={motor.id} motor={motor} />
+                <MotorRow key={motor.id} motor={motor} measurementState={telemetry.measurement_state} />
               ))}
             </tbody>
           </table>

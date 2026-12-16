@@ -75,16 +75,16 @@ def state_payload(*, status: int, q=0, dq=0, tau=0, t_mos=30, t_rotor=31) -> byt
     ))
 
 
-def observer_with_socket(sock: FakeCanSocket, **kwargs) -> ReadOnlyCanObserver:
-    return ReadOnlyCanObserver(
-        "can0",
-        active_refresh=True,
-        min_refresh_interval_s=0,
-        response_window_s=0,
-        retry_interval_s=0,
-        socket_factory=lambda: sock,
-        **kwargs,
-    )
+def observer_with_socket(sock: FakeCanSocket, **overrides) -> ReadOnlyCanObserver:
+    options = {
+        "active_refresh": True,
+        "min_refresh_interval_s": 0,
+        "response_window_s": 0,
+        "retry_interval_s": 0,
+        "socket_factory": lambda: sock,
+    }
+    options.update(overrides)
+    return ReadOnlyCanObserver("can0", **options)
 
 
 def test_state_request_encoding_is_read_only_query_frame():
@@ -160,6 +160,25 @@ def test_observer_passively_decodes_controller_traffic_without_refresh():
     axis = observer.snapshot().axes[2]
     assert axis.position_rad == pytest.approx(12.5)
     assert axis.enabled is True
+
+
+def test_observer_recovers_after_bind_error():
+    attempts = iter((OSError(19, "No such device"), None))
+    socks = [FakeCanSocket(), FakeCanSocket()]
+
+    def factory():
+        error = next(attempts, None)
+        if error is not None:
+            raise error
+        return socks.pop(0)
+
+    observer = ReadOnlyCanObserver(
+        "can0", retry_interval_s=0, response_window_s=0, socket_factory=factory
+    )
+    observer.poll()
+    assert observer.snapshot().state == "error"
+    observer.poll()
+    assert observer.snapshot().socket_open is True
 
 
 def test_observer_socket_errors_are_state_not_exceptions():
@@ -238,3 +257,32 @@ async def test_hardware_provider_decodes_real_feedback_and_preserves_stale_times
     assert stale.motors[1].position_rad == pytest.approx(12.5)
     assert stale.motors[1].responding is False
     assert stale.motor_feedback_at[1] == snapshot.motor_feedback_at[1]
+
+
+@pytest.mark.anyio
+async def test_passive_mode_does_not_launch_second_can_reader(tmp_path):
+    from app.core.config import load_settings
+
+    settings = load_settings({
+        "MIRALITY_MODE": "hardware",
+        "MIRALITY_PHYSICAL_CAN_REFRESH": "false",
+    })
+    sysfs = tmp_path / "sys"
+    make_can_interface(sysfs)
+    sock = FakeCanSocket()
+    observer = observer_with_socket(sock, active_refresh=False)
+    runner = FakeRunner()
+    provider = OpenArmHardwareProvider(
+        settings,
+        runner,
+        sysfs_root=sysfs,
+        dev_root=tmp_path / "dev",
+        require_char_device=False,
+        can_observer=observer,
+    )
+
+    probe = await provider.probe_motors()
+    assert probe.communication.status.value == "unknown"
+    assert "Passive CAN listening" in probe.communication.message
+    assert sock.sent == []
+    assert not any(call[0] == "openarm-can-cli" for call in runner.calls)

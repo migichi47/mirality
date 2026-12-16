@@ -11,9 +11,9 @@ robot, or change motor/interface configuration.
             openarm-can-cli -i <iface> show_param     (register read-back only)
             openarm-ker-cli stream                    (reads encoder frames)
 
-  NOT used  openarm-can-cli monitor / diagnose  -> both call enable_all()
-            (torque ON) before sampling, see openarm_can setup/cli/commands.
-            openarm-can-cli discover / can_configure -> reconfigure the
+  NOT used  openarm-can-cli monitor / diagnose. monitor enables torque;
+            diagnose is avoided as a routine monitor even when its enable
+            behavior is conditional. discover / can_configure reconfigure the
             interface with `sudo ip link set`.
             enable, set_zero, write_param, change_id, change_baud, clear_error.
 """
@@ -418,6 +418,11 @@ class OpenArmHardwareProvider(HardwareProvider):
         observer_probe = self._probe_from_can_observer(await self._poll_can_observer())
         if observer_probe is not None:
             return observer_probe
+        if not self._settings.physical_can_active_refresh:
+            return both(CheckOutcome.unknown(
+                "Passive CAN listening is enabled; without visible controller STATE traffic, motor communication cannot be verified",
+                hint="This mode intentionally avoids adding query traffic while another controller owns the bus.",
+            ))
 
         iface = self._settings.can_interface
         try:

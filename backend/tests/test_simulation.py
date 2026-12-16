@@ -140,6 +140,7 @@ def mujoco_provider(mujoco_settings):
     provider = MujocoSimulationProvider(mujoco_settings)
     provider.engine.start()
     yield provider
+    provider.engine.shutdown()
 
 
 def test_provider_is_simulation_capable(mujoco_provider):

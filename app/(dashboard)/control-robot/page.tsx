@@ -1,4 +1,5 @@
-import { SectionPlaceholder } from "@/components/section-placeholder";
+import { ControlRobotDashboard } from "@/components/control-robot/control-robot-dashboard";
+import { PageHeader } from "@/components/page-header";
 import { getNavItem } from "@/lib/navigation";
 import type { Metadata } from "next";
 
@@ -9,5 +10,10 @@ export const metadata: Metadata = {
 };
 
 export default function Page() {
-  return <SectionPlaceholder item={item} />;
+  return (
+    <div className="flex flex-col gap-6">
+      <PageHeader title={item.label} />
+      <ControlRobotDashboard />
+    </div>
+  );
 }

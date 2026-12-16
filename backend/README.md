@@ -93,6 +93,8 @@ with exit code 2; it is never replaced by a default.
 | `MIRALITY_LOG_LEVEL` / `MIRALITY_LOG_FORMAT` | `INFO` / `json` | structured logs on stderr (`text` for reading by eye) |
 | `MIRALITY_COMMAND_TIMEOUT` | `5` | seconds for a quick external command |
 | `MIRALITY_TELEMETRY_HZ` | `10` | `/ws/telemetry` publish rate (1–60 Hz) |
+| `MIRALITY_PHYSICAL_CAN_REFRESH` | `true` | `false` = passive SocketCAN listener when an external controller owns the bus |
+| `MIRALITY_PHYSICAL_CAN_STALE_AFTER` | `1.0` | seconds before measured physical feedback is marked stale |
 | `MIRALITY_SIM_MAX_JOINT_SPEED` | `1.0` | rad/s limit for simulated joint target ramps |
 
 Frontend: `NEXT_PUBLIC_MIRALITY_API_URL` (default `http://127.0.0.1:8765`).
@@ -111,6 +113,7 @@ app/
   hardware/base.py           HardwareProvider + SimulationCapable interfaces
   hardware/mock_provider.py  simulated OpenArm + KER + cameras
   hardware/openarm_provider.py  real hardware, read-only
+  hardware/physical_can.py      read-only SocketCAN STATE observer
   hardware/mujoco_provider.py   MuJoCo physics simulation provider
   ker/                       KER subsystem: CLI parsers, USB/dependency checks, KERService
   leaders/                   leader abstraction and KER projection
@@ -120,7 +123,7 @@ app/
   services/hardware_manager.py    provider selection, wiring
   services/process_manager.py     approved, shell-free process execution
   schemas/                   Pydantic request/response models
-tests/                       95 tests, no hardware required (mujoco tests run real physics)
+tests/                       no hardware required (mujoco tests run real physics)
 docs/api.md                  API reference
 docs/ker.md                  KER device management (USB passthrough, ping, stream)
 docs/simulation.md           MuJoCo simulation guide
