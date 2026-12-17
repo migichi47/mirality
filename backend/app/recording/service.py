@@ -12,6 +12,7 @@ import json
 import math
 import os
 import shutil
+import subprocess
 import time
 import uuid
 from datetime import datetime, timezone
@@ -79,6 +80,80 @@ def pyarrow_available() -> tuple[bool, str | None]:
     except Exception as exc:
         return False, f"pyarrow is not installed: {exc}"
     return True, None
+
+
+def _ffmpeg_binary() -> str | None:
+    try:
+        import imageio_ffmpeg
+
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return shutil.which("ffmpeg")
+
+
+_H264_TAGS = ("avc1", "avc3", "h264", "H264", "x264", "hev1", "hvc1")
+
+
+def _is_h264(path: Path) -> bool:
+    try:
+        import cv2
+
+        capture = cv2.VideoCapture(str(path))
+        if not capture.isOpened():
+            return False
+        fourcc = int(capture.get(cv2.CAP_PROP_FOURCC))
+        capture.release()
+        return fourcc in {cv2.VideoWriter_fourcc(*tag) for tag in _H264_TAGS}
+    except Exception:
+        return False
+
+
+class _FfmpegVideoWriter:
+    """Pipe raw BGR frames into an ffmpeg subprocess producing H.264 MP4.
+
+    OpenCV's VideoWriter in this environment can only emit mp4v, which browsers
+    and most LeRobot tooling cannot decode. imageio-ffmpeg ships a static
+    ffmpeg with libx264, so we feed it frames over stdin instead.
+    """
+
+    def __init__(self, ffmpeg: str, path: Path, size: tuple[int, int], fps: float) -> None:
+        self._path = path
+        self._proc = subprocess.Popen(
+            [
+                ffmpeg, "-loglevel", "error", "-y",
+                "-f", "rawvideo", "-pix_fmt", "bgr24",
+                "-s", f"{size[0]}x{size[1]}", "-r", f"{fps:g}", "-i", "-",
+                "-an", "-c:v", "libx264", "-preset", "veryfast",
+                "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+                str(path),
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+    def write(self, image: np.ndarray) -> None:
+        try:
+            self._proc.stdin.write(image.tobytes())
+        except (BrokenPipeError, OSError) as exc:
+            raise RuntimeError(f"ffmpeg video writer failed for {self._path}") from exc
+
+    def release(self) -> None:
+        if self._proc.stdin and not self._proc.stdin.closed:
+            try:
+                self._proc.stdin.close()
+            except OSError:
+                pass
+        try:
+            returncode = self._proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            self._proc.kill()
+            returncode = self._proc.wait()
+        if returncode != 0:
+            log.error("ffmpeg video write failed", extra={
+                "path": str(self._path), "returncode": returncode,
+            })
+            self._path.unlink(missing_ok=True)
 
 
 class RecordingService:
@@ -210,8 +285,49 @@ class RecordingService:
         for candidate in matches:
             resolved = candidate.resolve()
             if resolved.is_file() and resolved.is_relative_to(self.root.resolve()):
-                return resolved
+                return self._browser_playable(resolved)
         raise KeyError(f"no video {episode!r} for {video_key!r} in dataset {dataset!r}")
+
+    def _browser_playable(self, source: Path) -> Path:
+        """Return an H.264 MP4 for browser playback.
+
+        Older recordings were written with the mp4v codec, which browsers
+        cannot decode. When ffmpeg is available, transcode once to a cached
+        `<episode>.playback.mp4` sibling and serve that; otherwise serve the
+        original file unchanged.
+        """
+        if _is_h264(source):
+            return source
+        ffmpeg = _ffmpeg_binary()
+        if ffmpeg is None:
+            return source
+        cached = source.with_name(source.stem + ".playback.mp4")
+        try:
+            if cached.is_file() and cached.stat().st_mtime >= source.stat().st_mtime:
+                return cached
+        except OSError:
+            return source
+        tmp = cached.with_name(cached.name + ".tmp")
+        try:
+            subprocess.run(
+                [
+                    ffmpeg, "-loglevel", "error", "-y", "-i", str(source),
+                    "-an", "-c:v", "libx264", "-preset", "veryfast",
+                    "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(tmp),
+                ],
+                check=True,
+                timeout=180,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            os.replace(tmp, cached)
+            return cached
+        except Exception as exc:
+            tmp.unlink(missing_ok=True)
+            log.warning("video transcode failed", extra={
+                "path": str(source), "error": str(exc),
+            })
+            return source
 
     async def devices(self) -> tuple[list[RecordingDevice], list]:
         cameras = (await self.manager.cameras.refresh_if_due()).cameras
@@ -521,15 +637,19 @@ class RecordingService:
         session.stopped_at = _now()
 
     def _video_writer(self, path: Path, frame: CapturedFrame, fps: float):
-        try:
-            import cv2
-        except Exception as exc:
-            raise RuntimeError(f"OpenCV is unavailable: {exc}") from exc
         path.parent.mkdir(parents=True, exist_ok=True)
         image = self._image(frame)
         if image is None:
             raise RuntimeError("camera frame could not be converted for video writing")
         size = (int(image.shape[1]), int(image.shape[0]))
+        ffmpeg = _ffmpeg_binary()
+        if ffmpeg is not None:
+            return _FfmpegVideoWriter(ffmpeg, path, size, fps), "h264"
+        log.warning("ffmpeg unavailable; falling back to mp4v which browsers cannot play")
+        try:
+            import cv2
+        except Exception as exc:
+            raise RuntimeError(f"OpenCV is unavailable: {exc}") from exc
         for codec in ("avc1", "mp4v"):
             writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*codec), fps, size)
             if writer.isOpened():

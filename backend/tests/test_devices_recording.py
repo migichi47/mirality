@@ -292,6 +292,16 @@ def test_recording_session_writes_lerobot_v21_dataset(sim_settings, tmp_path):
         info = dataset / "meta" / "info.json"
         assert parquet.exists() and parquet.stat().st_size > 0
         assert video.exists() and video.stat().st_size > 0
+
+        import cv2
+        from app.recording.service import _H264_TAGS, _ffmpeg_binary, _is_h264
+
+        if _ffmpeg_binary() is not None:
+            capture = cv2.VideoCapture(str(video))
+            fourcc = int(capture.get(cv2.CAP_PROP_FOURCC))
+            capture.release()
+            assert fourcc in {cv2.VideoWriter_fourcc(*tag) for tag in _H264_TAGS}
+
         metadata = json.loads(info.read_text())
         assert metadata["codebase_version"] == "v2.1"
         assert metadata["total_episodes"] == 1
@@ -320,6 +330,10 @@ def test_recording_session_writes_lerobot_v21_dataset(sim_settings, tmp_path):
         playback = client.get(video["url"])
         assert playback.status_code == 200
         assert playback.headers["content-type"].startswith("video/mp4")
+        if _ffmpeg_binary() is not None:
+            served = tmp_path / "served.mp4"
+            served.write_bytes(playback.content)
+            assert _is_h264(served)
         traversal = client.get(
             "/api/recording/library/video/mock_dataset/observation.images.wrist_right/..%2F..%2Fevil"
         )

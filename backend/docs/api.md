@@ -458,6 +458,11 @@ Streams one episode MP4 (`video/mp4`). `video_key` is the
 `episode_000000`. Path segments containing separators or `..` are rejected
 with **422**; missing files return **404**.
 
+New recordings are written as H.264 via the bundled `imageio-ffmpeg` binary
+(OpenCV falls back to mp4v only if ffmpeg is missing). Legacy mp4v files are
+transcoded once to a cached `<episode>.playback.mp4` on first request so they
+also play in browsers.
+
 ## POST /api/recording/sessions
 
 Creates a session. Body:

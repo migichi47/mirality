@@ -44,7 +44,7 @@ async def recording_library(service: RecordingService = Depends(get_recording)) 
 
 
 @router.get("/library/video/{dataset}/{video_key}/{episode}", summary="Stream one recorded episode video")
-async def library_video(
+def library_video(
     dataset: str,
     video_key: str,
     episode: str,
