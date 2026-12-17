@@ -232,10 +232,12 @@ def test_virtual_arm_capture_renders_frames():
         if len(frames) >= 2:
             done.set()
 
+    # Larger than the scene's default 640x480 offscreen framebuffer — the
+    # capture must grow it instead of failing renderer creation.
     capture = VirtualArmCapture(
         pose_source=lambda: tuple(HOME_POSE),
-        width=320,
-        height=240,
+        width=960,
+        height=600,
         fps=10.0,
         on_frame=on_frame,
         on_error=errors.append,
@@ -247,8 +249,8 @@ def test_virtual_arm_capture_renders_frames():
         capture.stop()
     assert not errors
     frame = frames[-1]
-    assert (frame.width, frame.height) == (320, 240)
-    assert frame.image.shape == (240, 320, 3)
+    assert (frame.width, frame.height) == (960, 600)
+    assert frame.image.shape == (600, 960, 3)
     assert frame.image.dtype.name == "uint8"
     assert int(frame.image.std()) > 0  # rendered scene, not a black frame
 

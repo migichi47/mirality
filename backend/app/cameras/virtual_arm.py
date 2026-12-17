@@ -109,6 +109,10 @@ class VirtualArmCapture:
             finger2_idx = int(model.jnt_qposadr[f2]) if f2 >= 0 else None
             mujoco.mj_forward(model, data)
 
+            # The scene's default offscreen framebuffer is 640x480; grow it so
+            # larger capture sizes do not fail renderer creation.
+            model.vis.global_.offwidth = max(self.width, model.vis.global_.offwidth)
+            model.vis.global_.offheight = max(self.height, model.vis.global_.offheight)
             renderer = mujoco.Renderer(model, height=self.height, width=self.width)
             camera = self._scene_camera(model, mujoco)
             period = 1.0 / max(self.fps, 1.0)
