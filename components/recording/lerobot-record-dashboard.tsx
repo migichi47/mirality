@@ -1,7 +1,9 @@
 "use client";
 
 import {
+  browseRecordingDirectories,
   cameraPreviewUrl,
+  createRecordingDirectory,
   createRecordingSession,
   fetchRecordingDevices,
   fetchRecordingHistory,
@@ -14,20 +16,25 @@ import {
   type CameraDevice,
   type DatasetHistoryEntry,
   type RecordingDevicesResponse,
+  type RecordingDirectoryListing,
   type RecordingRootStatus,
   type RecordingSession,
   type RecordingValidation,
 } from "@/lib/mirality-api";
 import {
   Camera,
+  ChevronUp,
   CircleAlert,
   CircleCheck,
   Database,
   FolderOpen,
+  FolderPlus,
+  FolderSearch,
   Play,
   RefreshCw,
   Square,
   Video,
+  X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
@@ -190,6 +197,11 @@ export function LeRobotRecordDashboard() {
   const [rootDraft, setRootDraft] = useState("");
   const [persistRoot, setPersistRoot] = useState(true);
   const [rootMessage, setRootMessage] = useState<string | null>(null);
+  const [browserOpen, setBrowserOpen] = useState(false);
+  const [browser, setBrowser] = useState<RecordingDirectoryListing | null>(null);
+  const [browserBusy, setBrowserBusy] = useState(false);
+  const [browserError, setBrowserError] = useState<string | null>(null);
+  const [newFolderName, setNewFolderName] = useState("");
   const [sessions, setSessions] = useState<RecordingSession[]>([]);
   const [history, setHistory] = useState<DatasetHistoryEntry[]>([]);
   const [selectedCameras, setSelectedCameras] = useState<string[]>([]);
@@ -340,6 +352,31 @@ export function LeRobotRecordDashboard() {
     } finally { setBusy(false); }
   };
 
+  const browseTo = async (path?: string) => {
+    setBrowserBusy(true); setBrowserError(null);
+    try {
+      setBrowser(await browseRecordingDirectories(path));
+    } catch (err) {
+      setBrowserError(err instanceof Error ? err.message : "folder could not be opened");
+    } finally { setBrowserBusy(false); }
+  };
+
+  const openBrowser = () => {
+    setBrowserOpen(true);
+    void browseTo(effectiveRoot || undefined);
+  };
+
+  const makeFolder = async () => {
+    if (!browser || !newFolderName.trim()) return;
+    setBrowserBusy(true); setBrowserError(null);
+    try {
+      setBrowser(await createRecordingDirectory(browser.path, newFolderName));
+      setNewFolderName("");
+    } catch (err) {
+      setBrowserError(err instanceof Error ? err.message : "folder could not be created");
+    } finally { setBrowserBusy(false); }
+  };
+
   return (
     <div className="flex flex-col gap-6">
       <p className="-mt-2 text-sm text-muted">
@@ -382,7 +419,15 @@ export function LeRobotRecordDashboard() {
               className="mt-1 w-full rounded-lg border border-border bg-surface-2 px-3 py-2 font-mono text-sm text-foreground disabled:opacity-60"
             />
           </label>
-          <div className="flex items-end">
+          <div className="flex items-end gap-2">
+            <button
+              type="button"
+              disabled={activeRecording}
+              onClick={() => (browserOpen ? setBrowserOpen(false) : openBrowser())}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-3 py-2 text-xs font-semibold text-foreground disabled:opacity-50"
+            >
+              <FolderSearch className="size-3.5" /> {browserOpen ? "Close" : "Browse…"}
+            </button>
             <button
               type="button"
               disabled={busy || activeRecording || !rootDraft.trim() || recordingRoot === null}
@@ -394,9 +439,104 @@ export function LeRobotRecordDashboard() {
           </div>
         </div>
         <p className="mt-2 text-xs leading-relaxed text-muted">
-          Use an absolute WSL/Linux path such as <span className="font-mono">/home/&lt;user&gt;/recordings</span>, or
+          Browse the backend filesystem or type an absolute WSL/Linux path such as
+          <span className="font-mono"> /home/&lt;user&gt;/recordings</span>, or
           <span className="font-mono"> /mnt/c/...</span> for the Windows C: drive.
         </p>
+
+        {browserOpen && (
+          <div className="mt-3 rounded-xl border border-border bg-surface-2/60 p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {browser?.shortcuts.map((shortcut) => (
+                <button
+                  key={shortcut.path}
+                  type="button"
+                  disabled={browserBusy}
+                  onClick={() => void browseTo(shortcut.path)}
+                  className="rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] font-medium text-foreground hover:border-primary/60 disabled:opacity-50"
+                >
+                  {shortcut.name}
+                </button>
+              ))}
+            </div>
+            <div className="mt-3 flex items-center gap-2">
+              <button
+                type="button"
+                disabled={browserBusy || !browser?.parent}
+                onClick={() => browser?.parent && void browseTo(browser.parent)}
+                className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2 py-1 text-[11px] font-semibold text-foreground disabled:opacity-40"
+              >
+                <ChevronUp className="size-3" /> Up
+              </button>
+              <p className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
+                {browser?.path ?? "…"}
+              </p>
+              <button
+                type="button"
+                disabled={!browser?.exists}
+                onClick={() => {
+                  if (browser) {
+                    setRootDraft(browser.path);
+                    setRootMessage(null);
+                    setBrowserOpen(false);
+                  }
+                }}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-[11px] font-semibold text-primary-foreground disabled:opacity-50"
+              >
+                <CircleCheck className="size-3.5" /> Use this folder
+              </button>
+              <button
+                type="button"
+                onClick={() => setBrowserOpen(false)}
+                className="inline-flex items-center rounded-lg border border-border bg-surface p-1.5 text-muted hover:text-foreground"
+                aria-label="Close folder browser"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+            {browserError && <p className="mt-2 text-xs text-red-500">{browserError}</p>}
+            <ul className="mt-2 max-h-56 overflow-y-auto rounded-lg border border-border bg-surface">
+              {!browser || browser.entries.length === 0 ? (
+                <li className="px-3 py-3 text-xs text-muted">
+                  {browserBusy ? "Loading folders…" : "No subfolders here."}
+                </li>
+              ) : browser.entries.map((entry) => (
+                <li key={entry.path}>
+                  <button
+                    type="button"
+                    disabled={browserBusy}
+                    onClick={() => void browseTo(entry.path)}
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-foreground hover:bg-surface-2 disabled:opacity-50"
+                  >
+                    <FolderOpen className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
+                    <span className="truncate">{entry.name}</span>
+                    {!entry.writable && <span className="ml-auto text-[10px] text-muted">read-only</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-2 flex items-center gap-2">
+              <input
+                value={newFolderName}
+                onChange={(event) => setNewFolderName(event.target.value)}
+                onKeyDown={(event) => event.key === "Enter" && void makeFolder()}
+                placeholder="New folder name"
+                className="min-w-0 flex-1 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs text-foreground"
+              />
+              <button
+                type="button"
+                disabled={browserBusy || !browser?.exists || !newFolderName.trim()}
+                onClick={() => void makeFolder()}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-[11px] font-semibold text-foreground disabled:opacity-50"
+              >
+                <FolderPlus className="size-3.5" /> Create
+              </button>
+            </div>
+            <p className="mt-2 text-[11px] text-muted">
+              Pick a folder with “Use this folder”, then press Apply location to save the change.
+            </p>
+          </div>
+        )}
 
         <dl className="mt-4 grid gap-3 rounded-xl border border-border bg-surface-2/60 p-3 text-xs sm:grid-cols-2 xl:grid-cols-4">
           <div>

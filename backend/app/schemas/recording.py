@@ -114,6 +114,35 @@ class RecordingRootUpdateRequest(BaseModel):
         return cleaned
 
 
+class RecordingDirectoryEntry(BaseModel):
+    name: str
+    path: str
+    writable: bool = True
+
+
+class RecordingDirectoryListing(BaseModel):
+    path: str
+    parent: str | None = None
+    exists: bool
+    writable: bool
+    free_bytes: int | None = None
+    entries: list[RecordingDirectoryEntry]
+    shortcuts: list[RecordingDirectoryEntry]
+
+
+class RecordingDirectoryCreateRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=500)
+    name: str = Field(min_length=1, max_length=80)
+
+    @field_validator("name")
+    @classmethod
+    def _safe_folder_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned or cleaned in {".", ".."} or any(c in cleaned for c in ("/", "\\", "..", "\x00")):
+            raise ValueError("folder name cannot be empty or contain path separators")
+        return cleaned
+
+
 class RecordingSessionsResponse(BaseModel):
     sessions: list[RecordingSession]
 

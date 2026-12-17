@@ -295,10 +295,11 @@ curl -X POST http://127.0.0.1:8765/api/control/mode \\
             <p className="mt-3 text-xs font-semibold text-foreground">Local save location</p>
             <p className="mt-2 text-xs leading-relaxed text-muted">
               The Local save location card shows the effective WSL/Linux folder, the
-              next dataset path, writable state, and free space. Enter an absolute
-              path such as <span className="font-mono">/home/&lt;user&gt;/recordings</span> or
-              <span className="font-mono"> /mnt/c/...</span> and press Apply location.
-              Leave “Remember this location” checked to restore it on the next backend start.
+              next dataset path, writable state, and free space. Press Browse… to
+              navigate the backend filesystem — shortcuts include Home, Windows
+              Desktop, and the C: drive — create a folder if needed, choose
+              “Use this folder”, then Apply location. Leave “Remember this
+              location” checked to restore it on the next backend start.
             </p>
             <pre className="mt-2 overflow-x-auto rounded-lg border border-border bg-background p-3 font-mono text-[11px] text-muted">
 {`MIRALITY_RECORDING_ROOT=/home/$USER/mirality-recordings ./run.sh serve`}

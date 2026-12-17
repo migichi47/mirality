@@ -6,6 +6,8 @@ from app.api.deps import get_recording
 from app.schemas.recording import (
     RecordingCreateRequest,
     RecordingDevicesResponse,
+    RecordingDirectoryCreateRequest,
+    RecordingDirectoryListing,
     RecordingHistoryResponse,
     RecordingRootStatus,
     RecordingRootUpdateRequest,
@@ -46,6 +48,28 @@ async def update_recording_root(
         return await service.set_root(request.path, persist=request.persist)
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/browse", response_model=RecordingDirectoryListing, summary="Browse directories for a save location")
+async def browse_recording_directories(
+    path: str | None = None,
+    service: RecordingService = Depends(get_recording),
+) -> RecordingDirectoryListing:
+    try:
+        return service.browse(path)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/browse", response_model=RecordingDirectoryListing, summary="Create a folder while browsing")
+async def create_recording_directory(
+    request: RecordingDirectoryCreateRequest,
+    service: RecordingService = Depends(get_recording),
+) -> RecordingDirectoryListing:
+    try:
+        return service.create_directory(request.path, request.name)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

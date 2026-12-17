@@ -423,6 +423,24 @@ working directory.
 }
 ```
 
+## GET /api/recording/browse · POST /api/recording/browse
+
+`GET` lists directories for the UI folder picker. `?path=` must be an absolute
+Linux/WSL path; when omitted it lists the current recording root. The response
+contains `path`, `parent`, `exists`, `writable`, `free_bytes`, up to 200
+subdirectories (`entries[]`), and `shortcuts[]` such as Home, the current save
+location, per-user Windows Desktop folders, `/mnt/c` and `/tmp`.
+
+`POST` creates a folder inside a browsed directory so users never have to type
+paths:
+
+```json
+{ "path": "/home/operator", "name": "mirality-recordings" }
+```
+
+It returns the listing of the new folder. Folder names cannot contain path
+separators or `..`; the endpoint only creates directories, never files.
+
 ## POST /api/recording/sessions
 
 Creates a session. Body:

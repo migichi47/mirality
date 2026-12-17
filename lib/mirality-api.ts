@@ -640,6 +640,22 @@ export type RecordingRootStatus = {
   persisted: boolean;
 };
 
+export type RecordingDirectoryEntry = {
+  name: string;
+  path: string;
+  writable: boolean;
+};
+
+export type RecordingDirectoryListing = {
+  path: string;
+  parent: string | null;
+  exists: boolean;
+  writable: boolean;
+  free_bytes: number | null;
+  entries: RecordingDirectoryEntry[];
+  shortcuts: RecordingDirectoryEntry[];
+};
+
 export type DatasetHistoryEntry = {
   dataset_name: string;
   dataset_path: string;
@@ -746,6 +762,12 @@ export const fetchRecordingRoot = () =>
   request<RecordingRootStatus>("/api/recording/root");
 export const updateRecordingRoot = (path: string, persist: boolean) =>
   post<RecordingRootStatus>("/api/recording/root", { path, persist });
+export const browseRecordingDirectories = (path?: string) =>
+  request<RecordingDirectoryListing>(
+    `/api/recording/browse${path ? `?path=${encodeURIComponent(path)}` : ""}`,
+  );
+export const createRecordingDirectory = (path: string, name: string) =>
+  post<RecordingDirectoryListing>("/api/recording/browse", { path, name });
 export const fetchRecordingSessions = () =>
   request<{ sessions: RecordingSession[] }>("/api/recording/sessions");
 export const createRecordingSession = (body: RecordingCreateRequest) =>

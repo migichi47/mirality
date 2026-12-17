@@ -222,6 +222,38 @@ def test_recording_root_status_update_and_saved_preference(tmp_path):
     assert overridden.recording_root_source == "environment"
 
 
+def test_recording_directory_browser_and_folder_creation(tmp_path):
+    config_dir = tmp_path / "mirality-config"
+    settings = load_settings({
+        "MIRALITY_MODE": "simulation",
+        "MIRALITY_CONFIG_DIR": str(config_dir),
+        "MIRALITY_RECORDING_MIN_FREE_BYTES": "1",
+    })
+    (tmp_path / "storage" / "existing").mkdir(parents=True)
+    (tmp_path / "storage" / "a-file.txt").write_text("not a folder")
+    with TestClient(create_app(settings)) as client:
+        listing = client.get("/api/recording/browse", params={"path": str(tmp_path / "storage")})
+        assert listing.status_code == 200, listing.text
+        body = listing.json()
+        assert body["exists"] is True
+        assert body["writable"] is True
+        assert body["parent"] == str(tmp_path.resolve())
+        assert [entry["name"] for entry in body["entries"]] == ["existing"]
+        assert {shortcut["name"] for shortcut in body["shortcuts"]} >= {"Home", "Current save location"}
+
+        created = client.post("/api/recording/browse", json={
+            "path": str(tmp_path / "storage"), "name": "new folder",
+        })
+        assert created.status_code == 200, created.text
+        assert created.json()["path"] == str(tmp_path / "storage" / "new folder")
+        assert (tmp_path / "storage" / "new folder").is_dir()
+
+        bad = client.post("/api/recording/browse", json={
+            "path": str(tmp_path / "storage"), "name": "../escape",
+        })
+        assert bad.status_code == 422
+
+
 def test_recording_session_writes_lerobot_v21_dataset(sim_settings, tmp_path):
     settings = load_settings({
         "MIRALITY_MODE": "simulation",

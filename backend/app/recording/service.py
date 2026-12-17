@@ -30,6 +30,8 @@ from app.schemas.recording import (
     DatasetHistoryEntry,
     RecordingCreateRequest,
     RecordingDevice,
+    RecordingDirectoryEntry,
+    RecordingDirectoryListing,
     RecordingRootStatus,
     RecordingSession,
     RecordingSessionState,
@@ -192,6 +194,75 @@ class RecordingService:
                 if session.started_at is None:
                     session.dataset_path = str(self.root / session.dataset_name)
             return self.root_status()
+
+    def _browse_shortcuts(self) -> list[RecordingDirectoryEntry]:
+        entries: list[RecordingDirectoryEntry] = []
+        seen: set[str] = set()
+
+        def add(label: str, path: Path, *, must_exist: bool = True) -> None:
+            resolved = str(path)
+            if resolved not in seen and (path.is_dir() or not must_exist):
+                seen.add(resolved)
+                entries.append(RecordingDirectoryEntry(
+                    name=label, path=resolved, writable=os.access(path, os.W_OK),
+                ))
+
+        add("Home", Path.home())
+        add("Current save location", self.root, must_exist=False)
+        windows_drive = Path("/mnt/c")
+        users = windows_drive / "Users"
+        if users.is_dir():
+            for desktop in sorted(users.glob("*/Desktop"))[:4]:
+                add(f"Desktop ({desktop.parent.name})", desktop)
+        add("Windows C:", windows_drive)
+        add("Temporary (/tmp)", Path("/tmp"))
+        return entries
+
+    def browse(self, raw_path: str | None = None) -> RecordingDirectoryListing:
+        if raw_path is None or not raw_path.strip():
+            path = self.root
+        else:
+            path = Path(raw_path.strip()).expanduser()
+            if not path.is_absolute():
+                raise ValueError("browse path must be an absolute Linux/WSL path")
+            path = path.resolve()
+        exists = path.is_dir()
+        writable, free = self._storage_status(path)
+        entries: list[RecordingDirectoryEntry] = []
+        if exists:
+            try:
+                children = sorted(
+                    (child for child in path.iterdir() if child.is_dir() and not child.name.startswith(".")),
+                    key=lambda child: child.name.lower(),
+                )
+            except OSError as exc:
+                raise ValueError(f"could not list {path}: {exc}") from exc
+            entries = [
+                RecordingDirectoryEntry(
+                    name=child.name, path=str(child), writable=os.access(child, os.W_OK),
+                )
+                for child in children[:200]
+            ]
+        return RecordingDirectoryListing(
+            path=str(path),
+            parent=str(path.parent) if path != path.parent else None,
+            exists=exists,
+            writable=writable,
+            free_bytes=free,
+            entries=entries,
+            shortcuts=self._browse_shortcuts(),
+        )
+
+    def create_directory(self, raw_path: str, name: str) -> RecordingDirectoryListing:
+        parent = Path(raw_path.strip()).expanduser()
+        if not parent.is_absolute():
+            raise ValueError("parent path must be an absolute Linux/WSL path")
+        target = parent / name
+        try:
+            target.mkdir(parents=False, exist_ok=True)
+        except OSError as exc:
+            raise ValueError(f"could not create folder: {exc}") from exc
+        return self.browse(str(target))
 
     async def devices(self) -> tuple[list[RecordingDevice], list]:
         cameras = (await self.manager.cameras.refresh_if_due()).cameras
