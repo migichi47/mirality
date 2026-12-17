@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import os
 import shutil
 import time
 import uuid
@@ -29,6 +30,7 @@ from app.schemas.recording import (
     DatasetHistoryEntry,
     RecordingCreateRequest,
     RecordingDevice,
+    RecordingRootStatus,
     RecordingSession,
     RecordingSessionState,
     RecordingValidation,
@@ -79,9 +81,15 @@ class RecordingService:
     def __init__(self, manager: HardwareManager) -> None:
         self.manager = manager
         self.settings: Settings = manager.settings
-        self.root = Path(self.settings.recording_root).expanduser()
-        if not self.root.is_absolute():
-            self.root = Path.cwd() / self.root
+        self._configured_root = self._resolve_root(self.settings.recording_root, allow_relative=True)
+        self.root = self._configured_root
+        self._root_source = self.settings.recording_root_source
+        self._environment_root = (
+            self._configured_root if self._root_source == "environment" else None
+        )
+        self._saved_root = self._configured_root if self._root_source == "saved" else None
+        self._config_path = Path(self.settings.recording_config_path).expanduser() \
+            if self.settings.recording_config_path else None
         self._sessions: dict[str, RecordingSession] = {}
         self._tasks: dict[str, asyncio.Task] = {}
         self._lock = asyncio.Lock()
@@ -93,6 +101,97 @@ class RecordingService:
         if cv_ok and pa_ok:
             return True, None
         return False, "; ".join(errors) or "recording backend unavailable"
+
+    @staticmethod
+    def _resolve_root(value: str, *, allow_relative: bool) -> Path:
+        path = Path(value.strip()).expanduser()
+        if not path.is_absolute():
+            if not allow_relative:
+                raise ValueError("recording root must be an absolute Linux/WSL path")
+            path = Path.cwd() / path
+        return path.resolve()
+
+    @staticmethod
+    def _storage_status(path: Path) -> tuple[bool, int | None]:
+        probe = path if path.exists() else path.parent
+        while not probe.exists() and probe != probe.parent:
+            probe = probe.parent
+        try:
+            free = shutil.disk_usage(probe).free
+        except OSError:
+            free = None
+        writable = probe.exists() and probe.is_dir() and os.access(probe, os.W_OK)
+        return writable, free
+
+    def _prepare_root(self, path: Path) -> int:
+        if path.exists() and not path.is_dir():
+            raise ValueError(f"recording root exists but is not a directory: {path}")
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+            probe = path / ".mirality-write-test"
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink()
+            free = shutil.disk_usage(path).free
+        except OSError as exc:
+            raise ValueError(f"recording root is not writable: {exc}") from exc
+        if free < self.settings.recording_min_free_bytes:
+            raise ValueError(
+                f"recording root has {free} bytes free; "
+                f"{self.settings.recording_min_free_bytes} required"
+            )
+        return free
+
+    def _write_saved_root(self, path: Path) -> None:
+        if self._config_path is None:
+            raise ValueError("recording preferences path is not configured")
+        try:
+            self._config_path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self._config_path.with_suffix(".tmp")
+            temporary.write_text(
+                json.dumps({"recording_root": str(path)}, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            temporary.replace(self._config_path)
+        except OSError as exc:
+            raise ValueError(f"could not save recording preference: {exc}") from exc
+
+    def root_status(self) -> RecordingRootStatus:
+        writable, free = self._storage_status(self.root)
+        return RecordingRootStatus(
+            root=str(self.root),
+            configured_root=str(self._configured_root),
+            saved_root=str(self._saved_root) if self._saved_root else None,
+            environment_root=str(self._environment_root) if self._environment_root else None,
+            source=self._root_source,
+            writable=writable,
+            free_bytes=free,
+            persisted=self._saved_root == self.root,
+        )
+
+    async def set_root(self, path: str, *, persist: bool = True) -> RecordingRootStatus:
+        candidate = self._resolve_root(path, allow_relative=False)
+        async with self._lock:
+            active = [
+                session for session in self._sessions.values()
+                if session.state in (RecordingSessionState.RECORDING, RecordingSessionState.STOPPING)
+            ]
+            if active:
+                raise RuntimeError(f"stop recording session {active[0].id!r} before changing the save location")
+            self._prepare_root(candidate)
+            if persist:
+                self._write_saved_root(candidate)
+                self._saved_root = candidate
+            self.root = candidate
+            if candidate == self._environment_root:
+                self._root_source = "environment"
+            elif persist:
+                self._root_source = "saved"
+            else:
+                self._root_source = "session"
+            for session in self._sessions.values():
+                if session.started_at is None:
+                    session.dataset_path = str(self.root / session.dataset_name)
+            return self.root_status()
 
     async def devices(self) -> tuple[list[RecordingDevice], list]:
         cameras = (await self.manager.cameras.refresh_if_due()).cameras

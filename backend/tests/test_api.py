@@ -229,6 +229,7 @@ def test_no_endpoint_can_start_processes_or_command_the_robot(client):
         ("post", "/api/control/teleoperation/start"),
         ("post", "/api/control/teleoperation/stop"),
         # Recording sessions save demonstrations; they cannot command motors.
+        ("post", "/api/recording/root"),
         ("post", "/api/recording/sessions"),
         ("post", "/api/recording/sessions/{session_id}/validate"),
         ("post", "/api/recording/sessions/{session_id}/start"),

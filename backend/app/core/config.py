@@ -5,9 +5,12 @@ instead of being replaced by a default, so a typo in MIRALITY_MODE can never
 turn a real-hardware deployment into a simulated one.
 """
 
+import json
 import os
 import re
 from collections.abc import Mapping
+from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
@@ -57,6 +60,8 @@ class Settings(BaseModel):
     camera_capture_height: int = Field(default=600, ge=120, le=2160)
     camera_capture_fps: float = Field(default=30.0, ge=1.0, le=120.0)
     recording_root: str = "data/recordings"
+    recording_root_source: Literal["default", "saved", "environment"] = "default"
+    recording_config_path: str | None = None
     recording_fps: float = Field(default=10.0, ge=1.0, le=60.0)
     recording_min_free_bytes: int = Field(default=500 * 1024 * 1024, ge=0)
     can_adapter_usb_id: str | None = None
@@ -146,9 +151,30 @@ def _parse_bool(name: str, raw: str) -> bool:
     raise ConfigError(f"{name} must be a boolean (true/false), got {raw!r}")
 
 
+def recording_config_path(env: Mapping[str, str]) -> Path:
+    """Return the local file used for persisted recording preferences."""
+    if configured := env.get("MIRALITY_CONFIG_DIR"):
+        return Path(configured).expanduser() / "recording.json"
+    base = Path(env.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))).expanduser()
+    return base / "mirality" / "recording.json"
+
+
+def _saved_recording_root(path: Path) -> str | None:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8")).get("recording_root")
+    except (OSError, ValueError, TypeError):
+        return None
+    if not isinstance(value, str) or not value.strip():
+        return None
+    candidate = Path(value.strip()).expanduser()
+    return str(candidate.resolve()) if candidate.is_absolute() else None
+
+
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     env = os.environ if env is None else env
     values: dict[str, object] = {}
+    config_path = recording_config_path(env)
+    values["recording_config_path"] = str(config_path)
 
     def take(name: str, field: str) -> None:
         raw = env.get(name)
@@ -182,7 +208,12 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     take("MIRALITY_CAMERA_WIDTH", "camera_capture_width")
     take("MIRALITY_CAMERA_HEIGHT", "camera_capture_height")
     take("MIRALITY_CAMERA_FPS", "camera_capture_fps")
-    take("MIRALITY_RECORDING_ROOT", "recording_root")
+    if (raw_root := env.get("MIRALITY_RECORDING_ROOT")) is not None and raw_root.strip():
+        values["recording_root"] = raw_root.strip()
+        values["recording_root_source"] = "environment"
+    elif saved_root := _saved_recording_root(config_path):
+        values["recording_root"] = saved_root
+        values["recording_root_source"] = "saved"
     take("MIRALITY_RECORDING_FPS", "recording_fps")
     take("MIRALITY_RECORDING_MIN_FREE_BYTES", "recording_min_free_bytes")
     take("CAN_ADAPTER_USB_ID", "can_adapter_usb_id")

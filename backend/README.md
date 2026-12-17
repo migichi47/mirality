@@ -91,7 +91,8 @@ with exit code 2; it is never replaced by a default.
 | `CAMERA_RIGHT_DEVICE` / `CAMERA_LEFT_DEVICE` | `/dev/camera_wrist_right` / `_left` | configured wrist camera aliases |
 | `CAMERA_HEAD_STEREO_DEVICE` / `CAMERA_CEILING_DEVICE` | unset | optional configured camera aliases |
 | `MIRALITY_CAMERA_WIDTH` / `HEIGHT` / `FPS` | `960×600 @ 30` | requested UVC capture format |
-| `MIRALITY_RECORDING_ROOT` | `data/recordings` | LeRobot dataset root |
+| `MIRALITY_RECORDING_ROOT` | `data/recordings` | startup LeRobot dataset root; overrides a saved UI preference |
+| `MIRALITY_CONFIG_DIR` | `$XDG_CONFIG_HOME/mirality` | local preference directory (`recording.json`) |
 | `MIRALITY_RECORDING_FPS` | `10` | synchronized robot-state sampling and video rate |
 | `MIRALITY_RECORDING_MIN_FREE_BYTES` | `524288000` | minimum free storage required before recording |
 | `CAN_ADAPTER_USB_ID` | – | `vendor:product` of the USB-to-CAN adapter, to recognise it before its driver binds |
@@ -231,8 +232,11 @@ CAN, USB or OpenArm tools. Specifically:
 
 ## LeRobot recording
 
-`RecordingService` writes LeRobot **v2.1** datasets under
-`MIRALITY_RECORDING_ROOT/<dataset_name>`:
+`RecordingService` writes LeRobot **v2.1** datasets locally under
+`<recording_root>/<dataset_name>`. The effective root is reported by
+`GET /api/recording/root`; `POST /api/recording/root` changes it after
+validating an absolute, writable path and can persist it in the local
+preference file. `MIRALITY_RECORDING_ROOT` remains a startup override:
 
 ```
 data/chunk-000/episode_000000.parquet

@@ -629,6 +629,17 @@ export type RecordingValidation = {
   warnings: string[];
 };
 
+export type RecordingRootStatus = {
+  root: string;
+  configured_root: string;
+  saved_root: string | null;
+  environment_root: string | null;
+  source: "default" | "saved" | "environment" | "session";
+  writable: boolean;
+  free_bytes: number | null;
+  persisted: boolean;
+};
+
 export type DatasetHistoryEntry = {
   dataset_name: string;
   dataset_path: string;
@@ -731,6 +742,10 @@ export type RecordingCreateRequest = {
 
 export const fetchRecordingDevices = () =>
   request<RecordingDevicesResponse>("/api/recording/devices");
+export const fetchRecordingRoot = () =>
+  request<RecordingRootStatus>("/api/recording/root");
+export const updateRecordingRoot = (path: string, persist: boolean) =>
+  post<RecordingRootStatus>("/api/recording/root", { path, persist });
 export const fetchRecordingSessions = () =>
   request<{ sessions: RecordingSession[] }>("/api/recording/sessions");
 export const createRecordingSession = (body: RecordingCreateRequest) =>

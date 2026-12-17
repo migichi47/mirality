@@ -5,13 +5,16 @@ import {
   createRecordingSession,
   fetchRecordingDevices,
   fetchRecordingHistory,
+  fetchRecordingRoot,
   fetchRecordingSessions,
   startRecordingSession,
   stopRecordingSession,
+  updateRecordingRoot,
   validateRecordingSession,
   type CameraDevice,
   type DatasetHistoryEntry,
   type RecordingDevicesResponse,
+  type RecordingRootStatus,
   type RecordingSession,
   type RecordingValidation,
 } from "@/lib/mirality-api";
@@ -39,6 +42,15 @@ function fmtDuration(seconds: number): string {
   const mins = Math.floor(seconds / 60);
   const secs = Math.floor(seconds % 60);
   return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
+function fmtBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) return "unknown";
+  return `${(bytes / (1024 ** 3)).toFixed(2)} GiB`;
+}
+
+function joinLocalPath(root: string, child: string): string {
+  return `${root.replace(/\/+$/, "")}/${child}`;
 }
 
 function statusClass(state: string): string {
@@ -174,6 +186,10 @@ function SessionCard({ session, onStop, busy }: {
 
 export function LeRobotRecordDashboard() {
   const [devices, setDevices] = useState<RecordingDevicesResponse | null>(null);
+  const [recordingRoot, setRecordingRoot] = useState<RecordingRootStatus | null>(null);
+  const [rootDraft, setRootDraft] = useState("");
+  const [persistRoot, setPersistRoot] = useState(true);
+  const [rootMessage, setRootMessage] = useState<string | null>(null);
   const [sessions, setSessions] = useState<RecordingSession[]>([]);
   const [history, setHistory] = useState<DatasetHistoryEntry[]>([]);
   const [selectedCameras, setSelectedCameras] = useState<string[]>([]);
@@ -191,11 +207,13 @@ export function LeRobotRecordDashboard() {
     let cancelled = false;
     const load = async () => {
       try {
-        const [deviceResponse, sessionResponse, historyResponse] = await Promise.all([
-          fetchRecordingDevices(), fetchRecordingSessions(), fetchRecordingHistory(),
+        const [deviceResponse, sessionResponse, historyResponse, rootResponse] = await Promise.all([
+          fetchRecordingDevices(), fetchRecordingSessions(), fetchRecordingHistory(), fetchRecordingRoot(),
         ]);
         if (cancelled) return;
         setDevices(deviceResponse);
+        setRecordingRoot(rootResponse);
+        setRootDraft((current) => current || rootResponse.root);
         setSessions(sessionResponse.sessions);
         setHistory(historyResponse.datasets);
         setError(null);
@@ -231,6 +249,17 @@ export function LeRobotRecordDashboard() {
 
   const cameras = useMemo(() => devices?.cameras ?? [], [devices]);
   const selectedRobot = devices?.robots.find((robot) => robot.id === deviceId) ?? null;
+  const effectiveRoot = rootDraft || recordingRoot?.root || "";
+  const datasetPathPreview = effectiveRoot
+    ? joinLocalPath(effectiveRoot, datasetName || "<dataset>")
+    : "checking local save location";
+  const activeRecording = sessions.some((item) => item.state === "recording" || item.state === "stopping");
+  const rootSourceLabel = {
+    default: "Backend default",
+    saved: "Saved local preference",
+    environment: "MIRALITY_RECORDING_ROOT",
+    session: "Current backend session",
+  }[recordingRoot?.source ?? "default"];
 
   const toggleCamera = (id: string) => {
     setSelectedCameras((current) => current.includes(id)
@@ -290,6 +319,27 @@ export function LeRobotRecordDashboard() {
     finally { setBusy(false); }
   };
 
+  const saveRoot = async () => {
+    setBusy(true); setError(null); setRootMessage(null);
+    try {
+      const next = await updateRecordingRoot(rootDraft, persistRoot);
+      setRecordingRoot(next);
+      setRootDraft(next.root);
+      setDevices((current) => current && { ...current, dataset_root: next.root });
+      setRootMessage(
+        next.environment_root && next.root !== next.environment_root
+          ? "Location changed for this backend session; MIRALITY_RECORDING_ROOT will override it after restart."
+          : persistRoot
+            ? "Save location updated and remembered for future backend starts."
+            : "Save location updated for this backend session.",
+      );
+      const historyResponse = await fetchRecordingHistory();
+      setHistory(historyResponse.datasets);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "recording location could not be changed");
+    } finally { setBusy(false); }
+  };
+
   return (
     <div className="flex flex-col gap-6">
       <p className="-mt-2 text-sm text-muted">
@@ -301,6 +351,102 @@ export function LeRobotRecordDashboard() {
           {error}
         </p>
       )}
+
+      <section className="rounded-2xl border border-border bg-surface p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <FolderOpen className="mt-0.5 size-4 text-muted" aria-hidden="true" />
+            <div>
+              <h2 className="text-sm font-semibold text-foreground">Local save location</h2>
+              <p className="mt-0.5 text-xs text-muted">
+                Episodes are written to local disk on the machine running Mirality Core; they are not uploaded to a cloud service.
+              </p>
+            </div>
+          </div>
+          <span className="rounded-full border border-border bg-surface-2 px-2.5 py-1 text-xs font-semibold text-foreground">
+            {recordingRoot ? rootSourceLabel : "Checking"}
+          </span>
+        </div>
+
+        <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto]">
+          <label className="text-xs font-medium text-muted">
+            Backend save root (Linux/WSL path)
+            <input
+              value={rootDraft}
+              disabled={activeRecording}
+              onChange={(event) => {
+                setRootDraft(event.target.value);
+                setRootMessage(null);
+              }}
+              placeholder="/home/user/mirality-recordings"
+              className="mt-1 w-full rounded-lg border border-border bg-surface-2 px-3 py-2 font-mono text-sm text-foreground disabled:opacity-60"
+            />
+          </label>
+          <div className="flex items-end">
+            <button
+              type="button"
+              disabled={busy || activeRecording || !rootDraft.trim() || recordingRoot === null}
+              onClick={() => void saveRoot()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-50"
+            >
+              <FolderOpen className="size-3.5" /> Apply location
+            </button>
+          </div>
+        </div>
+        <p className="mt-2 text-xs leading-relaxed text-muted">
+          Use an absolute WSL/Linux path such as <span className="font-mono">/home/&lt;user&gt;/recordings</span>, or
+          <span className="font-mono"> /mnt/c/...</span> for the Windows C: drive.
+        </p>
+
+        <dl className="mt-4 grid gap-3 rounded-xl border border-border bg-surface-2/60 p-3 text-xs sm:grid-cols-2 xl:grid-cols-4">
+          <div>
+            <dt className="text-muted">Current folder</dt>
+            <dd className="mt-1 break-all font-mono font-medium text-foreground">{recordingRoot?.root ?? "checking"}</dd>
+          </div>
+          <div>
+            <dt className="text-muted">Next dataset</dt>
+            <dd className="mt-1 break-all font-mono font-medium text-foreground">{datasetPathPreview}</dd>
+          </div>
+          <div>
+            <dt className="text-muted">Writable</dt>
+            <dd className="mt-1 font-medium text-foreground">
+              {recordingRoot ? (recordingRoot.writable ? "Yes" : "No") : "Checking"}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-muted">Free space</dt>
+            <dd className="mt-1 font-medium text-foreground">
+              {recordingRoot ? fmtBytes(recordingRoot.free_bytes) : "Checking"}
+            </dd>
+          </div>
+        </dl>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+          <label className="inline-flex items-center gap-2 text-xs font-medium text-foreground">
+            <input
+              type="checkbox"
+              checked={persistRoot}
+              disabled={activeRecording}
+              onChange={(event) => setPersistRoot(event.target.checked)}
+              className="size-4 accent-[var(--color-primary)] disabled:opacity-40"
+            />
+            Remember this location for future backend starts
+          </label>
+          {activeRecording && (
+            <p className="text-xs font-medium text-gold">Stop the active recording before changing this location.</p>
+          )}
+        </div>
+        {recordingRoot?.environment_root && (
+          <p className="mt-3 rounded-xl border border-gold/50 bg-gold/10 px-3 py-2 text-xs leading-relaxed text-gold">
+            MIRALITY_RECORDING_ROOT is set to <span className="font-mono">{recordingRoot.environment_root}</span>; it will override the UI selection the next time the backend starts.
+          </p>
+        )}
+        {rootMessage && (
+          <p className="mt-3 rounded-xl border border-primary/50 bg-primary/10 px-3 py-2 text-xs leading-relaxed text-primary">
+            {rootMessage}
+          </p>
+        )}
+      </section>
 
       <section className="rounded-2xl border border-border bg-surface p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">

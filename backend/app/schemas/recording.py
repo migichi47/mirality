@@ -90,6 +90,30 @@ class RecordingDevicesResponse(BaseModel):
     default_fps: float
 
 
+class RecordingRootStatus(BaseModel):
+    root: str
+    configured_root: str
+    saved_root: str | None = None
+    environment_root: str | None = None
+    source: Literal["default", "saved", "environment", "session"]
+    writable: bool
+    free_bytes: int | None = None
+    persisted: bool
+
+
+class RecordingRootUpdateRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=500)
+    persist: bool = True
+
+    @field_validator("path")
+    @classmethod
+    def _safe_path(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned or "\x00" in cleaned:
+            raise ValueError("recording root must be a non-empty path")
+        return cleaned
+
+
 class RecordingSessionsResponse(BaseModel):
     sessions: list[RecordingSession]
 

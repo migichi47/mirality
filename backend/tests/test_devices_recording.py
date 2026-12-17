@@ -168,6 +168,60 @@ def test_camera_discovery_and_preview(sim_settings, tmp_path):
         assert body["height"] == 60
 
 
+def test_recording_root_status_update_and_saved_preference(tmp_path):
+    config_dir = tmp_path / "mirality-config"
+    settings = load_settings({
+        "MIRALITY_MODE": "simulation",
+        "MIRALITY_CONFIG_DIR": str(config_dir),
+        "MIRALITY_RECORDING_MIN_FREE_BYTES": "1",
+    })
+    cameras = make_cameras(settings, tmp_path)
+    with TestClient(create_app(settings, cameras=cameras)) as client:
+        status = client.get("/api/recording/root")
+        assert status.status_code == 200
+        assert status.json()["source"] == "default"
+
+        bad = client.post("/api/recording/root", json={"path": "relative/recordings"})
+        assert bad.status_code == 422
+
+        target = tmp_path / "chosen recordings"
+        updated = client.post("/api/recording/root", json={"path": str(target), "persist": True})
+        assert updated.status_code == 200, updated.text
+        body = updated.json()
+        assert body["root"] == str(target.resolve())
+        assert body["source"] == "saved"
+        assert body["persisted"] is True
+        assert body["writable"] is True
+        assert (config_dir / "recording.json").exists()
+        assert client.get("/api/recording/devices").json()["dataset_root"] == str(target.resolve())
+
+        created = client.post("/api/recording/sessions", json={
+            "name": "path check",
+            "task": "check",
+            "device_id": "openarm_mujoco",
+            "camera_ids": ["wrist_right"],
+            "dataset_name": "chosen_dataset",
+        })
+        assert created.status_code == 201, created.text
+        assert created.json()["dataset_path"] == str(target.resolve() / "chosen_dataset")
+
+    reloaded = load_settings({
+        "MIRALITY_MODE": "simulation",
+        "MIRALITY_CONFIG_DIR": str(config_dir),
+        "MIRALITY_RECORDING_MIN_FREE_BYTES": "1",
+    })
+    assert reloaded.recording_root == str(target.resolve())
+    assert reloaded.recording_root_source == "saved"
+
+    overridden = load_settings({
+        "MIRALITY_MODE": "simulation",
+        "MIRALITY_CONFIG_DIR": str(config_dir),
+        "MIRALITY_RECORDING_ROOT": str(tmp_path / "env-root"),
+    })
+    assert overridden.recording_root == str(tmp_path / "env-root")
+    assert overridden.recording_root_source == "environment"
+
+
 def test_recording_session_writes_lerobot_v21_dataset(sim_settings, tmp_path):
     settings = load_settings({
         "MIRALITY_MODE": "simulation",

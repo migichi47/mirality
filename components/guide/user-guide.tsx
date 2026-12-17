@@ -94,6 +94,10 @@ const TROUBLESHOOTING = [
     title: "Mode switch fails",
     body: "Stop any active recording first, then retry. A failed physical switch must not silently fall back to simulation; check the displayed backend error and CAN configuration.",
   },
+  {
+    title: "Recording location cannot be changed",
+    body: "Use an absolute Linux/WSL path, confirm the folder is writable, and stop any active recording first. If MIRALITY_RECORDING_ROOT is set at backend startup, it will override the UI location after restart.",
+  },
 ];
 
 function GuideSection({ icon: Icon, title, children }: {
@@ -135,9 +139,7 @@ export function UserGuide() {
             <p className="mt-2 max-w-3xl text-sm leading-relaxed text-muted">
               Mirality is organized as a robotics workflow: monitor the workstation,
               verify devices, choose simulation or measured physical telemetry, then
-              record synchronized demonstrations. This page is the in-app manual for
-              the current implementation and should be updated whenever workflows or
-              capabilities change.
+              record synchronized demonstrations.
             </p>
           </div>
         </div>
@@ -251,9 +253,9 @@ curl -X POST http://127.0.0.1:8765/api/control/mode \\
       <GuideSection icon={Camera} title="Use cameras and record LeRobot datasets">
         <ol className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
           {[
-            "Open LeRobot Record and inspect discovered cameras.",
-            "Select the cameras you want in the episode.",
-            "Choose the robot/device and enter session, task, and dataset names.",
+            "Open LeRobot Record and confirm the Local save location is a writable folder.",
+            "Select the cameras and robot/device you want in the episode.",
+            "Enter session, task, and dataset names, then choose the recording FPS.",
             "Validate prerequisites, then start recording.",
             "Stop the session to finalize parquet data, MP4 videos, and metadata.",
           ].map((step, index) => (
@@ -265,6 +267,20 @@ curl -X POST http://127.0.0.1:8765/api/control/mode \\
             </li>
           ))}
         </ol>
+        <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+          {[
+            ["Session name", "Display label for this recording session in the Mirality UI. It helps identify an attempt but is not the dataset folder or LeRobot task."],
+            ["Task", "The semantic instruction for the demonstration, such as 'pick and place'. It is written to the dataset's task metadata and episode rows."],
+            ["Device", "The robot-state source. In MuJoCo mode this is OpenArm MuJoCo; in hardware mode it is OpenArm Follower measured telemetry."],
+            ["Dataset name", "The dataset folder name under the configured recording root. Reusing a name appends a new episode to that dataset."],
+            ["FPS", "The synchronized sampling rate for robot-state rows and output videos. It is not necessarily each camera's hardware frame rate."],
+          ].map(([name, body]) => (
+            <div key={name} className="rounded-xl border border-border bg-surface-2/60 p-4">
+              <h3 className="text-sm font-semibold text-foreground">{name}</h3>
+              <p className="mt-2 text-xs leading-relaxed text-muted">{body}</p>
+            </div>
+          ))}
+        </div>
         <div className="mt-4 grid gap-3 lg:grid-cols-2">
           <div className="rounded-xl border border-border bg-surface-2/60 p-4">
             <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
@@ -275,6 +291,21 @@ curl -X POST http://127.0.0.1:8765/api/control/mode \\
               Each episode writes one parquet file plus one MP4 per selected camera under
               the configured recording root. Metadata includes task, episode, feature,
               frame-count, and statistics files.
+            </p>
+            <p className="mt-3 text-xs font-semibold text-foreground">Local save location</p>
+            <p className="mt-2 text-xs leading-relaxed text-muted">
+              The Local save location card shows the effective WSL/Linux folder, the
+              next dataset path, writable state, and free space. Enter an absolute
+              path such as <span className="font-mono">/home/&lt;user&gt;/recordings</span> or
+              <span className="font-mono"> /mnt/c/...</span> and press Apply location.
+              Leave “Remember this location” checked to restore it on the next backend start.
+            </p>
+            <pre className="mt-2 overflow-x-auto rounded-lg border border-border bg-background p-3 font-mono text-[11px] text-muted">
+{`MIRALITY_RECORDING_ROOT=/home/$USER/mirality-recordings ./run.sh serve`}
+            </pre>
+            <p className="mt-2 text-[11px] leading-relaxed text-muted">
+              MIRALITY_RECORDING_ROOT is an optional startup override and wins over the
+              saved UI preference. Datasets always remain local; Mirality does not upload them.
             </p>
           </div>
           <div className="rounded-xl border border-border bg-surface-2/60 p-4">

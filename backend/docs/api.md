@@ -392,6 +392,37 @@ Devices genuinely discovered by the backend for recording:
 }
 ```
 
+## GET /api/recording/root · POST /api/recording/root
+
+Reports or changes the local dataset root. Recordings stay on the machine running
+Mirality Core; they are not uploaded to a cloud service. `POST` requires an
+absolute Linux/WSL path, creates the directory if needed, verifies write access
+and free space, and returns **409** while a recording is active.
+
+```json
+{ "path": "/home/operator/mirality-recordings", "persist": true }
+```
+
+`persist: true` stores the preference in the local Mirality config file
+(`MIRALITY_CONFIG_DIR`, or `XDG_CONFIG_HOME/mirality`, defaulting to
+`~/.config/mirality`). An explicit `MIRALITY_RECORDING_ROOT` environment value
+still wins on the next backend start and is reported as `environment_root`.
+Relative paths are rejected so the UI cannot silently resolve a different
+working directory.
+
+```json
+{
+  "root": "/home/operator/mirality-recordings",
+  "configured_root": "/mnt/c/…/backend/data/recordings",
+  "saved_root": "/home/operator/mirality-recordings",
+  "environment_root": null,
+  "source": "saved",
+  "writable": true,
+  "free_bytes": 1234567890,
+  "persisted": true
+}
+```
+
 ## POST /api/recording/sessions
 
 Creates a session. Body:

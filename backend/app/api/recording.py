@@ -7,6 +7,8 @@ from app.schemas.recording import (
     RecordingCreateRequest,
     RecordingDevicesResponse,
     RecordingHistoryResponse,
+    RecordingRootStatus,
+    RecordingRootUpdateRequest,
     RecordingSession,
     RecordingSessionsResponse,
     RecordingValidation,
@@ -28,6 +30,24 @@ async def recording_devices(service: RecordingService = Depends(get_recording)) 
         dataset_root=str(service.root),
         default_fps=service.settings.recording_fps,
     )
+
+
+@router.get("/root", response_model=RecordingRootStatus, summary="Local recording save location")
+async def recording_root(service: RecordingService = Depends(get_recording)) -> RecordingRootStatus:
+    return service.root_status()
+
+
+@router.post("/root", response_model=RecordingRootStatus, summary="Change the local recording save location")
+async def update_recording_root(
+    request: RecordingRootUpdateRequest,
+    service: RecordingService = Depends(get_recording),
+) -> RecordingRootStatus:
+    try:
+        return await service.set_root(request.path, persist=request.persist)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/sessions", response_model=RecordingSessionsResponse, summary="Recording sessions")

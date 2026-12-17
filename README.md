@@ -13,8 +13,8 @@ The primary navigation is organized around four pages:
    cameras, and the follower controller, plus a measured-pose OpenArm viewport.
 3. **Control Robot** — guarded MuJoCo/physical provider selection, simulation
    controls, measured physical telemetry, and teleoperation status.
-4. **LeRobot Record** — real camera previews, synchronized telemetry/camera
-   recording, and LeRobot v2.1 dataset history.
+4. **LeRobot Record** — local save-location management, real camera previews,
+   synchronized telemetry/camera recording, and LeRobot v2.1 dataset history.
 
 Existing calibration, leader-device, dataset, AI, network, camera, admin and
 API pages remain available under the sidebar's **Advanced** section. The former
