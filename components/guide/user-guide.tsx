@@ -72,7 +72,7 @@ const DEVICE_CHECKS = [
   ["KER Leader", "USB identity, communication, encoder stream, frame freshness, and stream errors."],
   ["CAN-FD", "Adapter, interface existence, operational state, and real motor communication."],
   ["OpenArm Follower", "Expected motor IDs, responding motors, J1–J8 feedback, faults, and measurement freshness."],
-  ["Cameras", "Configured aliases, stable device identity, stream state, dimensions, and frame errors."],
+  ["Cameras", "Configured aliases plus every camera Windows reports. Windows-only cameras are listed but unavailable until passed through to WSL with usbipd."],
   ["Controller", "Whether a safe physical control path exists. It is currently unavailable."],
   ["Recording", "Camera frames, robot telemetry, writable storage, and the OpenCV/PyArrow backend."],
 ];
@@ -89,6 +89,10 @@ const TROUBLESHOOTING = [
   {
     title: "Camera preview is unavailable",
     body: "Check that the configured /dev/camera_* alias exists inside WSL and that the camera is not already exclusively owned by another process. Refresh camera discovery from Device Setup or LeRobot Record.",
+  },
+  {
+    title: "A camera appears but Select is disabled",
+    body: "The camera is visible to Windows but not to the WSL backend. The 'This computer's cameras' panel can still preview it live in the browser; to record it, attach it to WSL with usbipd-win (usbipd list / usbipd bind / usbipd attach), then refresh — it appears as a /dev/video* device and becomes selectable.",
   },
   {
     title: "Mode switch fails",

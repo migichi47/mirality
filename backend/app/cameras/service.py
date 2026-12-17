@@ -9,6 +9,8 @@ camera and is shared by MJPEG previews and recording sessions.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import queue
 import re
 import stat
@@ -23,14 +25,22 @@ from typing import Any
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.schemas.cameras import CameraDevice, CameraSnapshot
+from app.services.process_manager import ProcessError, ProcessManager
 
 from .capture import CameraCapture, CapturedFrame, OpenCvCameraCapture, opencv_available
 
 log = get_logger("cameras")
 
 DISCOVERY_INTERVAL_S = 5.0
+WINDOWS_SCAN_INTERVAL_S = 30.0
 FRAME_STALE_AFTER_S = 2.0
 SUBSCRIBER_QUEUE_SIZE = 2
+POWERSHELL = "powershell.exe"
+CAMERA_EXECUTABLES = (POWERSHELL,)
+_PS_CAMERA_QUERY = (
+    "@(Get-PnpDevice -Class CAMERA -ErrorAction SilentlyContinue | "
+    "Select-Object -Property FriendlyName,Status,InstanceId) | ConvertTo-Json -Compress"
+)
 
 
 class CameraError(RuntimeError):
@@ -110,6 +120,7 @@ class CameraService:
         capture_factory: CaptureFactory = _opencv_factory,
         require_char_device: bool = True,
         discovery_interval_s: float = DISCOVERY_INTERVAL_S,
+        runner: ProcessManager | None = None,
     ) -> None:
         self.settings = settings
         self._dev = dev_root
@@ -117,7 +128,11 @@ class CameraService:
         self._capture_factory = capture_factory
         self._require_char_device = require_char_device
         self._discovery_interval_s = discovery_interval_s
+        self._runner = runner
         self._devices: dict[str, CameraRuntime] = {}
+        self._windows_cache: dict[str, CameraRuntime] = {}
+        self._windows_last = 0.0
+        self._windows_error: str | None = None
         self._last_discovery = 0.0
         self._lock = asyncio.Lock()
         self._runtime_lock = threading.Lock()
@@ -211,11 +226,75 @@ class CameraService:
                 ), actual_path=str(node))
                 next_devices[camera_id] = self._merge_runtime(runtime)
 
+            for camera_id, runtime in (await self._windows_runtimes()).items():
+                next_devices.setdefault(camera_id, runtime)
+
             with self._runtime_lock:
                 self._devices = next_devices
             self._last_discovery = time.monotonic()
             self._updated_at = _now()
             return self.snapshot()
+
+    async def _windows_runtimes(self) -> dict[str, CameraRuntime]:
+        """Cameras visible to Windows but not attached to WSL.
+
+        Listed so the UI can show the full Windows camera inventory. They are
+        never marked present: capture requires usbipd-win passthrough, after
+        which the device appears as a normal ``/dev/video*`` node instead.
+        """
+        if self._runner is None or not self._runner.available(POWERSHELL):
+            self._windows_cache = {}
+            return self._windows_cache
+        if time.monotonic() - self._windows_last < WINDOWS_SCAN_INTERVAL_S:
+            return self._windows_cache
+        self._windows_last = time.monotonic()
+        try:
+            result = await self._runner.run(
+                (POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", _PS_CAMERA_QUERY),
+                timeout=8.0,
+            )
+        except ProcessError as exc:
+            self._windows_error = str(exc)
+            return self._windows_cache
+        if not result.ok:
+            self._windows_error = result.stderr.strip() or "Windows camera query failed"
+            return self._windows_cache
+        try:
+            payload = json.loads(result.stdout or "[]")
+        except ValueError as exc:
+            self._windows_error = f"could not parse Windows camera list: {exc}"
+            return self._windows_cache
+        if isinstance(payload, dict):
+            payload = [payload]
+        runtimes: dict[str, CameraRuntime] = {}
+        for item in payload if isinstance(payload, list) else []:
+            if not isinstance(item, dict):
+                continue
+            instance = str(item.get("InstanceId") or "").strip()
+            name = str(item.get("FriendlyName") or "Windows camera").strip()
+            status = str(item.get("Status") or "").strip()
+            camera_id = f"windows_{hashlib.sha1((instance or name).encode()).hexdigest()[:10]}"
+            error = (
+                "detected by Windows but not available inside WSL; attach it with usbipd-win to record"
+                if status.lower() in {"ok", "enabled"}
+                else f"Windows reports status {status or 'unknown'}; the device is not usable"
+            )
+            runtimes[camera_id] = CameraRuntime(device=CameraDevice(
+                id=camera_id,
+                name=name,
+                role="windows",
+                device_path=None,
+                stable_id=instance or None,
+                configured=False,
+                required=False,
+                present=False,
+                state="unavailable",
+                error=error,
+                preview_url=None,
+            ))
+        self._windows_error = None
+        self._windows_cache = runtimes
+        return runtimes
 
     def _merge_runtime(self, runtime: CameraRuntime) -> CameraRuntime:
         old = self._devices.get(runtime.device.id)

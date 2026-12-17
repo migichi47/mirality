@@ -1,5 +1,6 @@
 """Device-readiness, runtime mode and recording workflow tests."""
 
+import asyncio
 import json
 import threading
 import time
@@ -16,6 +17,7 @@ from app.core.config import load_settings
 from app.hardware.mock_provider import MockHardwareProvider
 from app.main import create_app
 from app.schemas.common import Mode, TelemetrySource
+from tests.conftest import FakeRunner, result
 
 
 class FakeCapture:
@@ -166,6 +168,40 @@ def test_camera_discovery_and_preview(sim_settings, tmp_path):
         assert body["data_url"].startswith("data:image/jpeg;base64,")
         assert body["width"] == 80
         assert body["height"] == 60
+
+
+def test_windows_attached_cameras_are_listed_but_not_selectable(sim_settings, tmp_path):
+    runner = FakeRunner({"powershell.exe": result(stdout=json.dumps([
+        {
+            "FriendlyName": "Integrated Webcam",
+            "Status": "OK",
+            "InstanceId": "USB\\VID_1234&PID_5678\\ABC123",
+        },
+        {
+            "FriendlyName": "Broken USB Camera",
+            "Status": "Error",
+            "InstanceId": "USB\\VID_9999&PID_0001\\XYZ",
+        },
+    ]))})
+    cameras = CameraService(
+        sim_settings,
+        dev_root=tmp_path / "dev",
+        sysfs_root=tmp_path / "sys",
+        capture_factory=fake_capture_factory,
+        require_char_device=False,
+        runner=runner,
+    )
+    snapshot = asyncio.run(cameras.discover())
+    windows = [camera for camera in snapshot.cameras if camera.id.startswith("windows_")]
+    assert len(windows) == 2
+    good = next(camera for camera in windows if camera.name == "Integrated Webcam")
+    assert good.present is False
+    assert good.state == "unavailable"
+    assert "usbipd" in (good.error or "")
+    assert good.stable_id == "USB\\VID_1234&PID_5678\\ABC123"
+    broken = next(camera for camera in windows if camera.name == "Broken USB Camera")
+    assert broken.present is False
+    assert "Error" in (broken.error or "")
 
 
 def test_recording_root_status_update_and_saved_preference(tmp_path):

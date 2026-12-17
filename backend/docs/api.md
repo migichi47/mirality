@@ -288,6 +288,12 @@ Configured and discovered cameras. Configured `/dev/camera_*` aliases are
 authoritative roles; other `/dev/video*` nodes are identified by sysfs or
 `/dev/v4l/by-*` identity and remain `unassigned` unless configured.
 
+On WSL the inventory also includes cameras Windows reports (webcams, USB
+cameras) via a read-only `Get-PnpDevice -Class CAMERA` query. These entries
+have `role: "windows"`, `present: false`, `state: "unavailable"` and cannot be
+selected or streamed until the device is attached to WSL with usbipd-win —
+once passed through they appear as ordinary `/dev/video*` nodes.
+
 ```json
 {
   "backend_available": true,
@@ -315,9 +321,10 @@ authoritative roles; other `/dev/video*` nodes are identified by sysfs or
 }
 ```
 
-Camera states are `missing`, `detected`, `connecting`, `streaming`, `stale`
-and `error`. A detected camera is not marked streaming until a real frame has
-been received by the shared OpenCV capture.
+Camera states are `missing`, `detected`, `connecting`, `streaming`, `stale`,
+`error` and `unavailable` (visible to the host but not capturable from WSL).
+A detected camera is not marked streaming until a real frame has been
+received by the shared OpenCV capture.
 
 ## POST /api/cameras/refresh
 

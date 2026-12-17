@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 
-CameraConnectionState = Literal["missing", "detected", "connecting", "streaming", "stale", "error"]
+CameraConnectionState = Literal["missing", "detected", "connecting", "streaming", "stale", "error", "unavailable"]
 
 
 class CameraDevice(BaseModel):

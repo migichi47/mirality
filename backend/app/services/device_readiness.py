@@ -354,7 +354,7 @@ class DeviceReadinessService:
         elif present:
             state = DeviceReadinessState.CONNECTED
             message = f"{len(present)}/{len(configured)} configured cameras are detected"
-        elif cameras:
+        elif any(camera.present for camera in cameras):
             state = DeviceReadinessState.CONNECTED
             message = "Unconfigured camera devices are present"
         else:

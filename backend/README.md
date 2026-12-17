@@ -212,8 +212,9 @@ CAN, USB or OpenArm tools. Specifically:
 - The provider refuses to build any other `openarm-can-cli` subcommand, and a
   test asserts no forbidden subcommand is ever issued.
 - The process manager only launches executables on an approved list (`ip`,
-  `lsusb`, `openarm-can-cli`, `openarm-ker-cli`), always as an argument list,
-  never via a shell. Mutating endpoints are limited to read-only refreshes,
+  `lsusb`, `openarm-can-cli`, `openarm-ker-cli`, `powershell.exe`), always as
+  an argument list, never via a shell. `powershell.exe` is only used for the
+  read-only `Get-PnpDevice -Class CAMERA` inventory. Mutating endpoints are limited to read-only refreshes,
   KER management, provider selection, the guarded teleoperation request (which
   currently always reports unavailable), recording sessions, and MuJoCo-only
   simulation commands. None of them writes a motor command. `/api/leaders`
@@ -226,7 +227,10 @@ CAN, USB or OpenArm tools. Specifically:
   returns 409 on start. No joint, gripper, torque, calibration or zeroing
   endpoint exists for the physical robot.
 - `CameraService` owns at most one OpenCV capture per camera; previews and
-  recording share that capture instead of opening duplicate readers.
+  recording share that capture instead of opening duplicate readers. It scans
+  every `/dev/video*` node plus the Windows camera inventory (via WSL
+  interop). Windows-only cameras are listed with state `unavailable` and are
+  never selectable until the device is passed through with usbipd-win.
 - `RecordingService` records robot telemetry and real camera frames. It is a
   data sink, not a control path.
 

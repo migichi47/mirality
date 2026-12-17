@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 
-from app.cameras.service import CameraService
+from app.cameras.service import CAMERA_EXECUTABLES, CameraService
 from app.core.config import ROBOT_NAME, Settings
 from app.core.logging import get_logger
 from app.hardware.base import HardwareProvider
@@ -55,11 +55,11 @@ class HardwareManager:
     ) -> None:
         self.settings = settings
         self.startup_mode = settings.mode
-        self.processes = processes or ProcessManager(APPROVED_EXECUTABLES)
+        self.processes = processes or ProcessManager((*APPROVED_EXECUTABLES, *CAMERA_EXECUTABLES))
         # The KER service inspects the real machine in every mode; it never
         # fabricates a physical device, so simulation stays unaffected.
         self.ker = ker or KERService(settings, self.processes)
-        self.cameras = cameras or CameraService(settings)
+        self.cameras = cameras or CameraService(settings, runner=self.processes)
         self._provider_factories = provider_factories or {}
         self._started = False
         self._switching = False

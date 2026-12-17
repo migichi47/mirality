@@ -36,7 +36,7 @@ import {
   Video,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 function fmtTime(value: string | null | undefined): string {
   if (!value) return "—";
@@ -103,7 +103,7 @@ function CameraCard({ camera, selected, onToggle }: {
           <div className="flex size-full flex-col items-center justify-center gap-2 px-4 text-center">
             <Video className="size-6 text-muted" aria-hidden="true" />
             <p className="text-xs font-medium text-muted">{camera.present ? "Preview unavailable" : "Camera unavailable"}</p>
-            <p className="font-mono text-[10px] text-muted">{camera.device_path ?? camera.id}</p>
+            <p className="break-all font-mono text-[10px] text-muted">{camera.device_path ?? camera.stable_id ?? camera.id}</p>
           </div>
         )}
       </div>
@@ -115,6 +115,107 @@ function CameraCard({ camera, selected, onToggle }: {
       </dl>
       {camera.error && <p className="border-t border-border px-4 py-2 text-xs text-red-500">{camera.error}</p>}
     </article>
+  );
+}
+
+function BrowserCameraPanel() {
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [deviceId, setDeviceId] = useState("");
+  const [stream, setStream] = useState<MediaStream | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  useEffect(() => {
+    streamRef.current = stream;
+    if (videoRef.current) videoRef.current.srcObject = stream;
+  }, [stream]);
+
+  useEffect(() => () => {
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+  }, []);
+
+  const enable = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError("this browser cannot access local cameras (needs localhost or HTTPS)");
+      return;
+    }
+    setBusy(true); setError(null);
+    try {
+      const initial = await navigator.mediaDevices.getUserMedia({ video: true });
+      const list = (await navigator.mediaDevices.enumerateDevices())
+        .filter((device) => device.kind === "videoinput");
+      setDevices(list);
+      const activeId = initial.getVideoTracks()[0]?.getSettings().deviceId ?? "";
+      setDeviceId(activeId || list[0]?.deviceId || "");
+      setStream(initial);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "camera permission was denied");
+    } finally { setBusy(false); }
+  };
+
+  const switchCamera = async (id: string) => {
+    setDeviceId(id);
+    setBusy(true); setError(null);
+    try {
+      stream?.getTracks().forEach((track) => track.stop());
+      setStream(await navigator.mediaDevices.getUserMedia({
+        video: { deviceId: { exact: id } },
+      }));
+    } catch (err) {
+      setStream(null);
+      setError(err instanceof Error ? err.message : "could not open this camera");
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <div className="rounded-2xl border border-dashed border-border bg-surface p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold text-foreground">This computer&rsquo;s cameras</h3>
+          <p className="mt-0.5 text-xs text-muted">
+            Live browser preview of cameras Windows exposes to this device. Preview only — to record one,
+            pass it through to WSL with usbipd so it appears as a backend camera above.
+          </p>
+        </div>
+        {stream && devices.length > 1 && (
+          <select
+            value={deviceId}
+            disabled={busy}
+            onChange={(event) => void switchCamera(event.target.value)}
+            className="rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 text-xs text-foreground"
+          >
+            {devices.map((device, index) => (
+              <option key={device.deviceId || index} value={device.deviceId}>
+                {device.label || `Camera ${index + 1}`}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      {stream ? (
+        <video ref={videoRef} autoPlay playsInline muted
+          className="mt-3 aspect-video w-full rounded-xl border border-border bg-black object-contain" />
+      ) : (
+        <div className="mt-3 flex flex-col items-center gap-2 rounded-xl border border-border bg-surface-2/60 px-4 py-6">
+          <Video className="size-6 text-muted" aria-hidden="true" />
+          <button type="button" disabled={busy} onClick={() => void enable()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-foreground disabled:opacity-50">
+            <Camera className="size-3.5" /> {busy ? "Requesting permission…" : "Enable camera preview"}
+          </button>
+          <p className="text-center text-[11px] text-muted">
+            The browser asks for camera permission once; the list then shows the same cameras as Windows Settings.
+          </p>
+        </div>
+      )}
+      {error && <p className="mt-2 text-xs text-red-500">{error}</p>}
+      {stream && devices.length <= 1 && (
+        <p className="mt-2 text-[11px] text-muted">
+          {devices[0]?.label ? `Previewing: ${devices[0].label}` : "One camera detected."}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -677,6 +778,7 @@ export function LeRobotRecordDashboard() {
             ))}
           </div>
         )}
+        <BrowserCameraPanel />
       </section>
 
       <div className="grid gap-6 xl:grid-cols-2">

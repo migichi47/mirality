@@ -466,7 +466,8 @@ export type CameraConnectionState =
   | "connecting"
   | "streaming"
   | "stale"
-  | "error";
+  | "error"
+  | "unavailable";
 
 export type CameraDevice = {
   id: string;
