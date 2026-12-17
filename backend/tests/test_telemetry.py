@@ -54,7 +54,8 @@ def test_robot_telemetry_motors(sim_settings):
         assert j1["source"] == "simulated"
         assert body["can"]["interface"] == "can0"
         assert body["can"]["up"] is True
-        assert len(body["cameras"]) == 2
+        camera_ids = {camera["id"] for camera in body["cameras"]}
+        assert {"wrist_right", "wrist_left", "virtual_arm"} <= camera_ids
         # Central discovery is real even in simulation mode; without /dev
         # camera aliases the wrist cameras are reported absent, not synthetic.
         assert body["cameras"][0]["present"] is False
@@ -71,7 +72,8 @@ def test_motors_cameras_can_sub_endpoints(sim_settings):
                 break
             time.sleep(0.05)
         assert len(client.get("/api/robot/motors").json()) == 8
-        assert len(client.get("/api/robot/cameras").json()) == 2
+        camera_ids = {camera["id"] for camera in client.get("/api/robot/cameras").json()}
+        assert {"wrist_right", "wrist_left", "virtual_arm"} <= camera_ids
         assert can["bitrate"] == 1_000_000
 
 

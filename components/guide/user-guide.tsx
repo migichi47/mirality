@@ -72,7 +72,7 @@ const DEVICE_CHECKS = [
   ["KER Leader", "USB identity, communication, encoder stream, frame freshness, and stream errors."],
   ["CAN-FD", "Adapter, interface existence, operational state, and real motor communication."],
   ["OpenArm Follower", "Expected motor IDs, responding motors, J1–J8 feedback, faults, and measurement freshness."],
-  ["Cameras", "Configured aliases plus every camera Windows reports. Windows-only cameras are listed but unavailable until passed through to WSL with usbipd."],
+  ["Cameras", "Configured aliases, the virtual arm render, plus every camera Windows reports. Windows-only cameras are listed but unavailable until passed through to WSL with usbipd."],
   ["Controller", "Whether a safe physical control path exists. It is currently unavailable."],
   ["Recording", "Camera frames, robot telemetry, writable storage, and the OpenCV/PyArrow backend."],
 ];
@@ -311,6 +311,20 @@ curl -X POST http://127.0.0.1:8765/api/control/mode \\
             <p className="mt-2 text-[11px] leading-relaxed text-muted">
               MIRALITY_RECORDING_ROOT is an optional startup override and wins over the
               saved UI preference. Datasets always remain local; Mirality does not upload them.
+            </p>
+          </div>
+          <div className="rounded-xl border border-border bg-surface-2/60 p-4">
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+              <Camera className="size-4 text-muted" aria-hidden="true" />
+              Virtual arm camera
+            </h3>
+            <p className="mt-2 text-xs leading-relaxed text-muted">
+              The camera list always includes “Virtual arm (MuJoCo render)” —
+              an offscreen render of the arm that follows live physics in
+              simulation mode and measured joint feedback in hardware mode.
+              Select it to record the arm visualization with no physical
+              camera attached; it saves as
+              observation.images.virtual_arm.
             </p>
           </div>
           <div className="rounded-xl border border-border bg-surface-2/60 p-4">

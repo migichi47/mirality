@@ -28,6 +28,13 @@ from app.schemas.cameras import CameraDevice, CameraSnapshot
 from app.services.process_manager import ProcessError, ProcessManager
 
 from .capture import CameraCapture, CapturedFrame, OpenCvCameraCapture, opencv_available
+from .virtual_arm import (
+    VIRTUAL_ARM_DEVICE,
+    VIRTUAL_ARM_ID,
+    VIRTUAL_ARM_MODEL,
+    PoseSource,
+    VirtualArmCapture,
+)
 
 log = get_logger("cameras")
 
@@ -121,8 +128,10 @@ class CameraService:
         require_char_device: bool = True,
         discovery_interval_s: float = DISCOVERY_INTERVAL_S,
         runner: ProcessManager | None = None,
+        virtual_pose_source: PoseSource | None = None,
     ) -> None:
         self.settings = settings
+        self._virtual_pose_source = virtual_pose_source
         self._dev = dev_root
         self._sysfs = sysfs_root
         self._capture_factory = capture_factory
@@ -229,6 +238,8 @@ class CameraService:
             for camera_id, runtime in (await self._windows_runtimes()).items():
                 next_devices.setdefault(camera_id, runtime)
 
+            next_devices[VIRTUAL_ARM_ID] = self._merge_runtime(self._virtual_runtime())
+
             with self._runtime_lock:
                 self._devices = next_devices
             self._last_discovery = time.monotonic()
@@ -295,6 +306,29 @@ class CameraService:
         self._windows_error = None
         self._windows_cache = runtimes
         return runtimes
+
+    def _virtual_runtime(self) -> CameraRuntime:
+        """The offscreen MuJoCo render of the arm, recordable like a camera.
+
+        Present whenever a pose source is wired (telemetry exists in every
+        mode). In mujoco mode it mirrors live physics; in hardware mode it
+        renders measured joint feedback, and it works with no physical
+        cameras at all.
+        """
+        available = self._virtual_pose_source is not None
+        return CameraRuntime(device=CameraDevice(
+            id=VIRTUAL_ARM_ID,
+            name="Virtual arm (MuJoCo render)",
+            role="virtual_arm",
+            device_path=VIRTUAL_ARM_DEVICE,
+            stable_id=VIRTUAL_ARM_MODEL,
+            configured=False,
+            required=False,
+            present=available,
+            state="detected" if available else "unavailable",
+            error=None if available else "no arm pose source is available to render",
+            preview_url=f"/api/cameras/{VIRTUAL_ARM_ID}/preview.mjpeg",
+        ), actual_path=VIRTUAL_ARM_DEVICE)
 
     def _merge_runtime(self, runtime: CameraRuntime) -> CameraRuntime:
         old = self._devices.get(runtime.device.id)
@@ -452,14 +486,26 @@ class CameraService:
             raise CameraUnavailable(self._backend_error or "camera capture backend is unavailable")
         if runtime.capture is None or not runtime.capture.running:
             runtime.error = None
-            runtime.capture = self._capture_factory(
-                runtime.actual_path,
-                self.settings.camera_capture_width,
-                self.settings.camera_capture_height,
-                self.settings.camera_capture_fps,
-                lambda frame: self._on_frame(camera_id, frame),
-                lambda error: self._on_error(camera_id, error),
-            )
+            if runtime.actual_path == VIRTUAL_ARM_DEVICE:
+                if self._virtual_pose_source is None:
+                    raise CameraUnavailable("virtual arm has no pose source to render")
+                runtime.capture = VirtualArmCapture(
+                    pose_source=self._virtual_pose_source,
+                    width=self.settings.camera_capture_width,
+                    height=self.settings.camera_capture_height,
+                    fps=self.settings.camera_capture_fps,
+                    on_frame=lambda frame: self._on_frame(camera_id, frame),
+                    on_error=lambda error: self._on_error(camera_id, error),
+                )
+            else:
+                runtime.capture = self._capture_factory(
+                    runtime.actual_path,
+                    self.settings.camera_capture_width,
+                    self.settings.camera_capture_height,
+                    self.settings.camera_capture_fps,
+                    lambda frame: self._on_frame(camera_id, frame),
+                    lambda error: self._on_error(camera_id, error),
+                )
             runtime.capture.start()
         return self.get(camera_id)
 

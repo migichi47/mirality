@@ -216,6 +216,43 @@ def test_sim_gripper_and_action_endpoints(mujoco_settings, mujoco_provider):
         assert client.post("/api/simulation/action", json={"name": "home"}).status_code == 200
 
 
+# -- virtual arm camera -------------------------------------------------------
+
+def test_virtual_arm_capture_renders_frames():
+    import threading
+
+    from app.cameras.virtual_arm import VirtualArmCapture
+
+    frames = []
+    errors = []
+    done = threading.Event()
+
+    def on_frame(frame):
+        frames.append(frame)
+        if len(frames) >= 2:
+            done.set()
+
+    capture = VirtualArmCapture(
+        pose_source=lambda: tuple(HOME_POSE),
+        width=320,
+        height=240,
+        fps=10.0,
+        on_frame=on_frame,
+        on_error=errors.append,
+    )
+    capture.start()
+    try:
+        assert done.wait(timeout=15.0), f"no frames rendered; errors={errors}"
+    finally:
+        capture.stop()
+    assert not errors
+    frame = frames[-1]
+    assert (frame.width, frame.height) == (320, 240)
+    assert frame.image.shape == (240, 320, 3)
+    assert frame.image.dtype.name == "uint8"
+    assert int(frame.image.std()) > 0  # rendered scene, not a black frame
+
+
 # -- isolation: sim commands can never reach a physical provider ---------------
 
 def test_sim_endpoints_reject_mock_mode(sim_settings):

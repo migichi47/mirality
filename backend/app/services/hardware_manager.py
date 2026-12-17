@@ -59,7 +59,9 @@ class HardwareManager:
         # The KER service inspects the real machine in every mode; it never
         # fabricates a physical device, so simulation stays unaffected.
         self.ker = ker or KERService(settings, self.processes)
-        self.cameras = cameras or CameraService(settings, runner=self.processes)
+        self.cameras = cameras or CameraService(
+            settings, runner=self.processes, virtual_pose_source=self._virtual_arm_pose,
+        )
         self._provider_factories = provider_factories or {}
         self._started = False
         self._switching = False
@@ -169,6 +171,25 @@ class HardwareManager:
                 raise
             finally:
                 self._switching = False
+
+    def _virtual_arm_pose(self) -> tuple[float, ...] | None:
+        """J1..J8 positions for the virtual arm camera, in any mode.
+
+        Reads the latest telemetry snapshot: live physics in mujoco mode,
+        measured CAN feedback in hardware mode, synthetic telemetry in
+        simulation mode.
+        """
+        telemetry = self.telemetry.latest
+        if telemetry is None:
+            return None
+        positions = {
+            motor.id: motor.position_rad
+            for motor in telemetry.motors
+            if 1 <= motor.id <= 8 and motor.position_rad is not None
+        }
+        if len(positions) != 8:
+            return None
+        return tuple(positions[motor_id] for motor_id in sorted(positions))
 
     @property
     def snapshot(self) -> Snapshot:

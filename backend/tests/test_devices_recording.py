@@ -204,6 +204,34 @@ def test_windows_attached_cameras_are_listed_but_not_selectable(sim_settings, tm
     assert "Error" in (broken.error or "")
 
 
+def test_virtual_arm_camera_listing_follows_pose_source(sim_settings, tmp_path):
+    cameras = CameraService(
+        sim_settings,
+        dev_root=tmp_path / "dev",
+        sysfs_root=tmp_path / "sys",
+        capture_factory=fake_capture_factory,
+        require_char_device=False,
+        virtual_pose_source=lambda: (0.0,) * 8,
+    )
+    by_id = {camera.id: camera for camera in asyncio.run(cameras.discover()).cameras}
+    virtual = by_id["virtual_arm"]
+    assert virtual.present is True
+    assert virtual.state == "detected"
+    assert virtual.role == "virtual_arm"
+    assert virtual.preview_url == "/api/cameras/virtual_arm/preview.mjpeg"
+
+    no_source = CameraService(
+        sim_settings,
+        dev_root=tmp_path / "dev",
+        sysfs_root=tmp_path / "sys",
+        capture_factory=fake_capture_factory,
+        require_char_device=False,
+    )
+    by_id = {camera.id: camera for camera in asyncio.run(no_source.discover()).cameras}
+    assert by_id["virtual_arm"].present is False
+    assert by_id["virtual_arm"].state == "unavailable"
+
+
 def test_recording_root_status_update_and_saved_preference(tmp_path):
     config_dir = tmp_path / "mirality-config"
     settings = load_settings({

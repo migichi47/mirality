@@ -230,7 +230,10 @@ CAN, USB or OpenArm tools. Specifically:
   recording share that capture instead of opening duplicate readers. It scans
   every `/dev/video*` node plus the Windows camera inventory (via WSL
   interop). Windows-only cameras are listed with state `unavailable` and are
-  never selectable until the device is passed through with usbipd-win.
+  never selectable until the device is passed through with usbipd-win. A
+  `virtual_arm` entry (`virtual://arm`) renders the pedestal scene offscreen
+  from the latest telemetry pose — live physics in mujoco mode, measured
+  feedback in hardware mode — and is recordable with no physical camera.
 - `RecordingService` records robot telemetry and real camera frames. It is a
   data sink, not a control path.
 

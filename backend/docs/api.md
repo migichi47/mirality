@@ -294,6 +294,13 @@ have `role: "windows"`, `present: false`, `state: "unavailable"` and cannot be
 selected or streamed until the device is attached to WSL with usbipd-win —
 once passed through they appear as ordinary `/dev/video*` nodes.
 
+The inventory always ends with `virtual_arm` (`role: "virtual_arm"`,
+`device_path: "virtual://arm"`): an offscreen MuJoCo render of the OpenArm
+pedestal scene, driven by the latest telemetry pose — live physics in mujoco
+mode, measured CAN feedback in hardware mode. It needs no physical camera and
+is previewable and selectable for recording like any detected camera;
+selecting it produces an `observation.images.virtual_arm` video.
+
 ```json
 {
   "backend_available": true,
