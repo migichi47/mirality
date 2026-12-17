@@ -632,29 +632,40 @@ export type RecordingValidation = {
 
 export type RecordingRootStatus = {
   root: string;
-  configured_root: string;
-  saved_root: string | null;
-  environment_root: string | null;
-  source: "default" | "saved" | "environment" | "session";
   writable: boolean;
   free_bytes: number | null;
-  persisted: boolean;
 };
 
-export type RecordingDirectoryEntry = {
+export type RecordingLibraryVideo = {
+  key: string;
+  camera: string;
+  url: string;
+  size_bytes: number;
+};
+
+export type RecordingLibraryEpisode = {
+  index: number;
+  name: string;
+  length: number | null;
+  tasks: string[];
+  videos: RecordingLibraryVideo[];
+};
+
+export type RecordingLibraryDataset = {
   name: string;
   path: string;
-  writable: boolean;
+  codebase_version: string | null;
+  total_frames: number;
+  fps: number | null;
+  tasks: string[];
+  size_bytes: number;
+  modified_at: string | null;
+  episodes: RecordingLibraryEpisode[];
 };
 
-export type RecordingDirectoryListing = {
-  path: string;
-  parent: string | null;
-  exists: boolean;
-  writable: boolean;
-  free_bytes: number | null;
-  entries: RecordingDirectoryEntry[];
-  shortcuts: RecordingDirectoryEntry[];
+export type RecordingLibraryResponse = {
+  root: string;
+  datasets: RecordingLibraryDataset[];
 };
 
 export type DatasetHistoryEntry = {
@@ -761,14 +772,11 @@ export const fetchRecordingDevices = () =>
   request<RecordingDevicesResponse>("/api/recording/devices");
 export const fetchRecordingRoot = () =>
   request<RecordingRootStatus>("/api/recording/root");
-export const updateRecordingRoot = (path: string, persist: boolean) =>
-  post<RecordingRootStatus>("/api/recording/root", { path, persist });
-export const browseRecordingDirectories = (path?: string) =>
-  request<RecordingDirectoryListing>(
-    `/api/recording/browse${path ? `?path=${encodeURIComponent(path)}` : ""}`,
-  );
-export const createRecordingDirectory = (path: string, name: string) =>
-  post<RecordingDirectoryListing>("/api/recording/browse", { path, name });
+export const fetchRecordingLibrary = () =>
+  request<RecordingLibraryResponse>("/api/recording/library");
+export function recordingLibraryVideoUrl(path: string): string {
+  return `${API_BASE_URL}${path}`;
+}
 export const fetchRecordingSessions = () =>
   request<{ sessions: RecordingSession[] }>("/api/recording/sessions");
 export const createRecordingSession = (body: RecordingCreateRequest) =>

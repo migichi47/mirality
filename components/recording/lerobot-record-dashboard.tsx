@@ -1,9 +1,7 @@
 "use client";
 
 import {
-  browseRecordingDirectories,
   cameraPreviewUrl,
-  createRecordingDirectory,
   createRecordingSession,
   fetchRecordingDevices,
   fetchRecordingHistory,
@@ -11,30 +9,24 @@ import {
   fetchRecordingSessions,
   startRecordingSession,
   stopRecordingSession,
-  updateRecordingRoot,
   validateRecordingSession,
   type CameraDevice,
   type DatasetHistoryEntry,
   type RecordingDevicesResponse,
-  type RecordingDirectoryListing,
   type RecordingRootStatus,
   type RecordingSession,
   type RecordingValidation,
 } from "@/lib/mirality-api";
 import {
   Camera,
-  ChevronUp,
   CircleAlert,
   CircleCheck,
   Database,
   FolderOpen,
-  FolderPlus,
-  FolderSearch,
   Play,
   RefreshCw,
   Square,
   Video,
-  X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -295,14 +287,6 @@ function SessionCard({ session, onStop, busy }: {
 export function LeRobotRecordDashboard() {
   const [devices, setDevices] = useState<RecordingDevicesResponse | null>(null);
   const [recordingRoot, setRecordingRoot] = useState<RecordingRootStatus | null>(null);
-  const [rootDraft, setRootDraft] = useState("");
-  const [persistRoot, setPersistRoot] = useState(true);
-  const [rootMessage, setRootMessage] = useState<string | null>(null);
-  const [browserOpen, setBrowserOpen] = useState(false);
-  const [browser, setBrowser] = useState<RecordingDirectoryListing | null>(null);
-  const [browserBusy, setBrowserBusy] = useState(false);
-  const [browserError, setBrowserError] = useState<string | null>(null);
-  const [newFolderName, setNewFolderName] = useState("");
   const [sessions, setSessions] = useState<RecordingSession[]>([]);
   const [history, setHistory] = useState<DatasetHistoryEntry[]>([]);
   const [selectedCameras, setSelectedCameras] = useState<string[]>([]);
@@ -326,7 +310,6 @@ export function LeRobotRecordDashboard() {
         if (cancelled) return;
         setDevices(deviceResponse);
         setRecordingRoot(rootResponse);
-        setRootDraft((current) => current || rootResponse.root);
         setSessions(sessionResponse.sessions);
         setHistory(historyResponse.datasets);
         setError(null);
@@ -362,17 +345,9 @@ export function LeRobotRecordDashboard() {
 
   const cameras = useMemo(() => devices?.cameras ?? [], [devices]);
   const selectedRobot = devices?.robots.find((robot) => robot.id === deviceId) ?? null;
-  const effectiveRoot = rootDraft || recordingRoot?.root || "";
-  const datasetPathPreview = effectiveRoot
-    ? joinLocalPath(effectiveRoot, datasetName || "<dataset>")
+  const datasetPathPreview = recordingRoot?.root
+    ? joinLocalPath(recordingRoot.root, datasetName || "<dataset>")
     : "checking local save location";
-  const activeRecording = sessions.some((item) => item.state === "recording" || item.state === "stopping");
-  const rootSourceLabel = {
-    default: "Backend default",
-    saved: "Saved local preference",
-    environment: "MIRALITY_RECORDING_ROOT",
-    session: "Current backend session",
-  }[recordingRoot?.source ?? "default"];
 
   const toggleCamera = (id: string) => {
     setSelectedCameras((current) => current.includes(id)
@@ -432,52 +407,6 @@ export function LeRobotRecordDashboard() {
     finally { setBusy(false); }
   };
 
-  const saveRoot = async () => {
-    setBusy(true); setError(null); setRootMessage(null);
-    try {
-      const next = await updateRecordingRoot(rootDraft, persistRoot);
-      setRecordingRoot(next);
-      setRootDraft(next.root);
-      setDevices((current) => current && { ...current, dataset_root: next.root });
-      setRootMessage(
-        next.environment_root && next.root !== next.environment_root
-          ? "Location changed for this backend session; MIRALITY_RECORDING_ROOT will override it after restart."
-          : persistRoot
-            ? "Save location updated and remembered for future backend starts."
-            : "Save location updated for this backend session.",
-      );
-      const historyResponse = await fetchRecordingHistory();
-      setHistory(historyResponse.datasets);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "recording location could not be changed");
-    } finally { setBusy(false); }
-  };
-
-  const browseTo = async (path?: string) => {
-    setBrowserBusy(true); setBrowserError(null);
-    try {
-      setBrowser(await browseRecordingDirectories(path));
-    } catch (err) {
-      setBrowserError(err instanceof Error ? err.message : "folder could not be opened");
-    } finally { setBrowserBusy(false); }
-  };
-
-  const openBrowser = () => {
-    setBrowserOpen(true);
-    void browseTo(effectiveRoot || undefined);
-  };
-
-  const makeFolder = async () => {
-    if (!browser || !newFolderName.trim()) return;
-    setBrowserBusy(true); setBrowserError(null);
-    try {
-      setBrowser(await createRecordingDirectory(browser.path, newFolderName));
-      setNewFolderName("");
-    } catch (err) {
-      setBrowserError(err instanceof Error ? err.message : "folder could not be created");
-    } finally { setBrowserBusy(false); }
-  };
-
   return (
     <div className="flex flex-col gap-6">
       <p className="-mt-2 text-sm text-muted">
@@ -502,146 +431,12 @@ export function LeRobotRecordDashboard() {
             </div>
           </div>
           <span className="rounded-full border border-border bg-surface-2 px-2.5 py-1 text-xs font-semibold text-foreground">
-            {recordingRoot ? rootSourceLabel : "Checking"}
+            Fixed location
           </span>
         </div>
-
-        <div className="mt-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto]">
-          <label className="text-xs font-medium text-muted">
-            Backend save root (Linux/WSL path)
-            <input
-              value={rootDraft}
-              disabled={activeRecording}
-              onChange={(event) => {
-                setRootDraft(event.target.value);
-                setRootMessage(null);
-              }}
-              placeholder="/home/user/mirality-recordings"
-              className="mt-1 w-full rounded-lg border border-border bg-surface-2 px-3 py-2 font-mono text-sm text-foreground disabled:opacity-60"
-            />
-          </label>
-          <div className="flex items-end gap-2">
-            <button
-              type="button"
-              disabled={activeRecording}
-              onClick={() => (browserOpen ? setBrowserOpen(false) : openBrowser())}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-3 py-2 text-xs font-semibold text-foreground disabled:opacity-50"
-            >
-              <FolderSearch className="size-3.5" /> {browserOpen ? "Close" : "Browse…"}
-            </button>
-            <button
-              type="button"
-              disabled={busy || activeRecording || !rootDraft.trim() || recordingRoot === null}
-              onClick={() => void saveRoot()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-50"
-            >
-              <FolderOpen className="size-3.5" /> Apply location
-            </button>
-          </div>
-        </div>
-        <p className="mt-2 text-xs leading-relaxed text-muted">
-          Browse the backend filesystem or type an absolute WSL/Linux path such as
-          <span className="font-mono"> /home/&lt;user&gt;/recordings</span>, or
-          <span className="font-mono"> /mnt/c/...</span> for the Windows C: drive.
-        </p>
-
-        {browserOpen && (
-          <div className="mt-3 rounded-xl border border-border bg-surface-2/60 p-3">
-            <div className="flex flex-wrap items-center gap-2">
-              {browser?.shortcuts.map((shortcut) => (
-                <button
-                  key={shortcut.path}
-                  type="button"
-                  disabled={browserBusy}
-                  onClick={() => void browseTo(shortcut.path)}
-                  className="rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] font-medium text-foreground hover:border-primary/60 disabled:opacity-50"
-                >
-                  {shortcut.name}
-                </button>
-              ))}
-            </div>
-            <div className="mt-3 flex items-center gap-2">
-              <button
-                type="button"
-                disabled={browserBusy || !browser?.parent}
-                onClick={() => browser?.parent && void browseTo(browser.parent)}
-                className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2 py-1 text-[11px] font-semibold text-foreground disabled:opacity-40"
-              >
-                <ChevronUp className="size-3" /> Up
-              </button>
-              <p className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
-                {browser?.path ?? "…"}
-              </p>
-              <button
-                type="button"
-                disabled={!browser?.exists}
-                onClick={() => {
-                  if (browser) {
-                    setRootDraft(browser.path);
-                    setRootMessage(null);
-                    setBrowserOpen(false);
-                  }
-                }}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-[11px] font-semibold text-primary-foreground disabled:opacity-50"
-              >
-                <CircleCheck className="size-3.5" /> Use this folder
-              </button>
-              <button
-                type="button"
-                onClick={() => setBrowserOpen(false)}
-                className="inline-flex items-center rounded-lg border border-border bg-surface p-1.5 text-muted hover:text-foreground"
-                aria-label="Close folder browser"
-              >
-                <X className="size-3.5" />
-              </button>
-            </div>
-            {browserError && <p className="mt-2 text-xs text-red-500">{browserError}</p>}
-            <ul className="mt-2 max-h-56 overflow-y-auto rounded-lg border border-border bg-surface">
-              {!browser || browser.entries.length === 0 ? (
-                <li className="px-3 py-3 text-xs text-muted">
-                  {browserBusy ? "Loading folders…" : "No subfolders here."}
-                </li>
-              ) : browser.entries.map((entry) => (
-                <li key={entry.path}>
-                  <button
-                    type="button"
-                    disabled={browserBusy}
-                    onClick={() => void browseTo(entry.path)}
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-foreground hover:bg-surface-2 disabled:opacity-50"
-                  >
-                    <FolderOpen className="size-3.5 shrink-0 text-muted" aria-hidden="true" />
-                    <span className="truncate">{entry.name}</span>
-                    {!entry.writable && <span className="ml-auto text-[10px] text-muted">read-only</span>}
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <div className="mt-2 flex items-center gap-2">
-              <input
-                value={newFolderName}
-                onChange={(event) => setNewFolderName(event.target.value)}
-                onKeyDown={(event) => event.key === "Enter" && void makeFolder()}
-                placeholder="New folder name"
-                className="min-w-0 flex-1 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs text-foreground"
-              />
-              <button
-                type="button"
-                disabled={browserBusy || !browser?.exists || !newFolderName.trim()}
-                onClick={() => void makeFolder()}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-[11px] font-semibold text-foreground disabled:opacity-50"
-              >
-                <FolderPlus className="size-3.5" /> Create
-              </button>
-            </div>
-            <p className="mt-2 text-[11px] text-muted">
-              Pick a folder with “Use this folder”, then press Apply location to save the change.
-            </p>
-          </div>
-        )}
-
         <dl className="mt-4 grid gap-3 rounded-xl border border-border bg-surface-2/60 p-3 text-xs sm:grid-cols-2 xl:grid-cols-4">
           <div>
-            <dt className="text-muted">Current folder</dt>
+            <dt className="text-muted">Save folder</dt>
             <dd className="mt-1 break-all font-mono font-medium text-foreground">{recordingRoot?.root ?? "checking"}</dd>
           </div>
           <div>
@@ -661,32 +456,10 @@ export function LeRobotRecordDashboard() {
             </dd>
           </div>
         </dl>
-
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-          <label className="inline-flex items-center gap-2 text-xs font-medium text-foreground">
-            <input
-              type="checkbox"
-              checked={persistRoot}
-              disabled={activeRecording}
-              onChange={(event) => setPersistRoot(event.target.checked)}
-              className="size-4 accent-[var(--color-primary)] disabled:opacity-40"
-            />
-            Remember this location for future backend starts
-          </label>
-          {activeRecording && (
-            <p className="text-xs font-medium text-gold">Stop the active recording before changing this location.</p>
-          )}
-        </div>
-        {recordingRoot?.environment_root && (
-          <p className="mt-3 rounded-xl border border-gold/50 bg-gold/10 px-3 py-2 text-xs leading-relaxed text-gold">
-            MIRALITY_RECORDING_ROOT is set to <span className="font-mono">{recordingRoot.environment_root}</span>; it will override the UI selection the next time the backend starts.
-          </p>
-        )}
-        {rootMessage && (
-          <p className="mt-3 rounded-xl border border-primary/50 bg-primary/10 px-3 py-2 text-xs leading-relaxed text-primary">
-            {rootMessage}
-          </p>
-        )}
+        <p className="mt-3 text-xs leading-relaxed text-muted">
+          Every recording is stored under this fixed backend folder so episodes are always found
+          in one place. Watch finished episodes on the Recordings page.
+        </p>
       </section>
 
       <section className="rounded-2xl border border-border bg-surface p-5">

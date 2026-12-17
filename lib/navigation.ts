@@ -4,6 +4,7 @@ import {
   BrainCircuit,
   Camera,
   CircleHelp,
+  Clapperboard,
   Database,
   LayoutDashboard,
   Network,
@@ -49,6 +50,13 @@ export const NAV_ITEMS: NavItem[] = [
     icon: Database,
     description:
       "Preview cameras and record synchronized LeRobot-compatible demonstrations.",
+  },
+  {
+    label: "Recordings",
+    href: "/recordings",
+    icon: Clapperboard,
+    description:
+      "Browse recorded datasets and watch episode videos from local storage.",
   },
 ];
 

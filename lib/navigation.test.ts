@@ -2,12 +2,13 @@ import { describe, expect, it } from "vitest";
 import { ADVANCED_NAV_ITEMS, ALL_NAV_ITEMS, getNavItem, NAV_ITEMS } from "./navigation";
 
 describe("sidebar navigation", () => {
-  it("keeps the four operational pages as the primary workflow", () => {
+  it("keeps the five operational pages as the primary workflow", () => {
     expect(NAV_ITEMS.map((item) => item.href)).toEqual([
       "/dashboard",
       "/device-setup",
       "/control-robot",
       "/lerobot-record",
+      "/recordings",
     ]);
   });
 

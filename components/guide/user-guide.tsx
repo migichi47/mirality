@@ -257,7 +257,7 @@ curl -X POST http://127.0.0.1:8765/api/control/mode \\
       <GuideSection icon={Camera} title="Use cameras and record LeRobot datasets">
         <ol className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
           {[
-            "Open LeRobot Record and confirm the Local save location is a writable folder.",
+            "Open LeRobot Record and confirm the fixed save folder is writable.",
             "Select the cameras and robot/device you want in the episode.",
             "Enter session, task, and dataset names, then choose the recording FPS.",
             "Validate prerequisites, then start recording.",
@@ -298,19 +298,16 @@ curl -X POST http://127.0.0.1:8765/api/control/mode \\
             </p>
             <p className="mt-3 text-xs font-semibold text-foreground">Local save location</p>
             <p className="mt-2 text-xs leading-relaxed text-muted">
-              The Local save location card shows the effective WSL/Linux folder, the
-              next dataset path, writable state, and free space. Press Browse… to
-              navigate the backend filesystem — shortcuts include Home, Windows
-              Desktop, and the C: drive — create a folder if needed, choose
-              “Use this folder”, then Apply location. Leave “Remember this
-              location” checked to restore it on the next backend start.
+              Episodes are always stored under the backend’s fixed
+              data/recordings folder — the card shows the resolved path, writable
+              state, and free space. The location cannot be changed so every
+              recording is found in one place, and backend/data is git-ignored so
+              large videos are never committed.
             </p>
-            <pre className="mt-2 overflow-x-auto rounded-lg border border-border bg-background p-3 font-mono text-[11px] text-muted">
-{`MIRALITY_RECORDING_ROOT=/home/$USER/mirality-recordings ./run.sh serve`}
-            </pre>
             <p className="mt-2 text-[11px] leading-relaxed text-muted">
-              MIRALITY_RECORDING_ROOT is an optional startup override and wins over the
-              saved UI preference. Datasets always remain local; Mirality does not upload them.
+              Open the Recordings page to browse datasets like folders and watch
+              episode videos in the browser. Datasets always remain local; Mirality
+              does not upload them.
             </p>
           </div>
           <div className="rounded-xl border border-border bg-surface-2/60 p-4">

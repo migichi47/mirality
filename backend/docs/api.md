@@ -406,54 +406,57 @@ Devices genuinely discovered by the backend for recording:
 }
 ```
 
-## GET /api/recording/root · POST /api/recording/root
+## GET /api/recording/root
 
-Reports or changes the local dataset root. Recordings stay on the machine running
-Mirality Core; they are not uploaded to a cloud service. `POST` requires an
-absolute Linux/WSL path, creates the directory if needed, verifies write access
-and free space, and returns **409** while a recording is active.
+Reports the fixed local dataset root. Recordings stay on the machine running
+Mirality Core under `data/recordings/` (git-ignored); the root is not
+user-configurable so every recording is retrievable from one place.
 
 ```json
-{ "path": "/home/operator/mirality-recordings", "persist": true }
+{ "root": "…/backend/data/recordings", "writable": true, "free_bytes": 1234567890 }
 ```
 
-`persist: true` stores the preference in the local Mirality config file
-(`MIRALITY_CONFIG_DIR`, or `XDG_CONFIG_HOME/mirality`, defaulting to
-`~/.config/mirality`). An explicit `MIRALITY_RECORDING_ROOT` environment value
-still wins on the next backend start and is reported as `environment_root`.
-Relative paths are rejected so the UI cannot silently resolve a different
-working directory.
+## GET /api/recording/library
+
+Scans the recording root and returns every dataset with its episodes and
+video files — drives the Recordings page. Datasets are sorted newest first;
+each episode lists one `videos[]` entry per camera stream with a relative
+`url` for playback.
 
 ```json
 {
-  "root": "/home/operator/mirality-recordings",
-  "configured_root": "/mnt/c/…/backend/data/recordings",
-  "saved_root": "/home/operator/mirality-recordings",
-  "environment_root": null,
-  "source": "saved",
-  "writable": true,
-  "free_bytes": 1234567890,
-  "persisted": true
+  "root": "…/backend/data/recordings",
+  "datasets": [{
+    "name": "pick_place_red_cube",
+    "path": "…/data/recordings/pick_place_red_cube",
+    "codebase_version": "v2.1",
+    "total_frames": 512,
+    "fps": 10.0,
+    "tasks": ["pick the red cube and place it in the bin"],
+    "size_bytes": 48234496,
+    "modified_at": "2026-12-17T10:00:00Z",
+    "episodes": [{
+      "index": 0,
+      "name": "episode_000000",
+      "length": 512,
+      "tasks": ["pick the red cube and place it in the bin"],
+      "videos": [{
+        "key": "observation.images.virtual_arm",
+        "camera": "virtual_arm",
+        "url": "/api/recording/library/video/pick_place_red_cube/observation.images.virtual_arm/episode_000000",
+        "size_bytes": 24117248
+      }]
+    }]
+  }]
 }
 ```
 
-## GET /api/recording/browse · POST /api/recording/browse
+## GET /api/recording/library/video/{dataset}/{video_key}/{episode}
 
-`GET` lists directories for the UI folder picker. `?path=` must be an absolute
-Linux/WSL path; when omitted it lists the current recording root. The response
-contains `path`, `parent`, `exists`, `writable`, `free_bytes`, up to 200
-subdirectories (`entries[]`), and `shortcuts[]` such as Home, the current save
-location, per-user Windows Desktop folders, `/mnt/c` and `/tmp`.
-
-`POST` creates a folder inside a browsed directory so users never have to type
-paths:
-
-```json
-{ "path": "/home/operator", "name": "mirality-recordings" }
-```
-
-It returns the listing of the new folder. Folder names cannot contain path
-separators or `..`; the endpoint only creates directories, never files.
+Streams one episode MP4 (`video/mp4`). `video_key` is the
+`observation.images.<camera>` folder name and `episode` the file stem such as
+`episode_000000`. Path segments containing separators or `..` are rejected
+with **422**; missing files return **404**.
 
 ## POST /api/recording/sessions
 

@@ -1,16 +1,15 @@
 """LeRobot recording session API."""
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
 
 from app.api.deps import get_recording
 from app.schemas.recording import (
     RecordingCreateRequest,
     RecordingDevicesResponse,
-    RecordingDirectoryCreateRequest,
-    RecordingDirectoryListing,
     RecordingHistoryResponse,
+    RecordingLibraryResponse,
     RecordingRootStatus,
-    RecordingRootUpdateRequest,
     RecordingSession,
     RecordingSessionsResponse,
     RecordingValidation,
@@ -34,44 +33,30 @@ async def recording_devices(service: RecordingService = Depends(get_recording)) 
     )
 
 
-@router.get("/root", response_model=RecordingRootStatus, summary="Local recording save location")
+@router.get("/root", response_model=RecordingRootStatus, summary="Fixed local recording folder")
 async def recording_root(service: RecordingService = Depends(get_recording)) -> RecordingRootStatus:
     return service.root_status()
 
 
-@router.post("/root", response_model=RecordingRootStatus, summary="Change the local recording save location")
-async def update_recording_root(
-    request: RecordingRootUpdateRequest,
+@router.get("/library", response_model=RecordingLibraryResponse, summary="Recorded datasets, episodes and videos")
+async def recording_library(service: RecordingService = Depends(get_recording)) -> RecordingLibraryResponse:
+    return service.library()
+
+
+@router.get("/library/video/{dataset}/{video_key}/{episode}", summary="Stream one recorded episode video")
+async def library_video(
+    dataset: str,
+    video_key: str,
+    episode: str,
     service: RecordingService = Depends(get_recording),
-) -> RecordingRootStatus:
+) -> FileResponse:
     try:
-        return await service.set_root(request.path, persist=request.persist)
-    except RuntimeError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        path = service.library_video_path(dataset, video_key, episode)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-
-@router.get("/browse", response_model=RecordingDirectoryListing, summary="Browse directories for a save location")
-async def browse_recording_directories(
-    path: str | None = None,
-    service: RecordingService = Depends(get_recording),
-) -> RecordingDirectoryListing:
-    try:
-        return service.browse(path)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-
-@router.post("/browse", response_model=RecordingDirectoryListing, summary="Create a folder while browsing")
-async def create_recording_directory(
-    request: RecordingDirectoryCreateRequest,
-    service: RecordingService = Depends(get_recording),
-) -> RecordingDirectoryListing:
-    try:
-        return service.create_directory(request.path, request.name)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return FileResponse(path, media_type="video/mp4", filename=path.name)
 
 
 @router.get("/sessions", response_model=RecordingSessionsResponse, summary="Recording sessions")

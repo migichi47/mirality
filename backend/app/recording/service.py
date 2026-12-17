@@ -30,8 +30,10 @@ from app.schemas.recording import (
     DatasetHistoryEntry,
     RecordingCreateRequest,
     RecordingDevice,
-    RecordingDirectoryEntry,
-    RecordingDirectoryListing,
+    RecordingLibraryDataset,
+    RecordingLibraryEpisode,
+    RecordingLibraryResponse,
+    RecordingLibraryVideo,
     RecordingRootStatus,
     RecordingSession,
     RecordingSessionState,
@@ -83,15 +85,7 @@ class RecordingService:
     def __init__(self, manager: HardwareManager) -> None:
         self.manager = manager
         self.settings: Settings = manager.settings
-        self._configured_root = self._resolve_root(self.settings.recording_root, allow_relative=True)
-        self.root = self._configured_root
-        self._root_source = self.settings.recording_root_source
-        self._environment_root = (
-            self._configured_root if self._root_source == "environment" else None
-        )
-        self._saved_root = self._configured_root if self._root_source == "saved" else None
-        self._config_path = Path(self.settings.recording_config_path).expanduser() \
-            if self.settings.recording_config_path else None
+        self.root = self._resolve_root(self.settings.recording_root, allow_relative=True)
         self._sessions: dict[str, RecordingSession] = {}
         self._tasks: dict[str, asyncio.Task] = {}
         self._lock = asyncio.Lock()
@@ -125,144 +119,99 @@ class RecordingService:
         writable = probe.exists() and probe.is_dir() and os.access(probe, os.W_OK)
         return writable, free
 
-    def _prepare_root(self, path: Path) -> int:
-        if path.exists() and not path.is_dir():
-            raise ValueError(f"recording root exists but is not a directory: {path}")
-        try:
-            path.mkdir(parents=True, exist_ok=True)
-            probe = path / ".mirality-write-test"
-            probe.write_text("ok", encoding="utf-8")
-            probe.unlink()
-            free = shutil.disk_usage(path).free
-        except OSError as exc:
-            raise ValueError(f"recording root is not writable: {exc}") from exc
-        if free < self.settings.recording_min_free_bytes:
-            raise ValueError(
-                f"recording root has {free} bytes free; "
-                f"{self.settings.recording_min_free_bytes} required"
-            )
-        return free
-
-    def _write_saved_root(self, path: Path) -> None:
-        if self._config_path is None:
-            raise ValueError("recording preferences path is not configured")
-        try:
-            self._config_path.parent.mkdir(parents=True, exist_ok=True)
-            temporary = self._config_path.with_suffix(".tmp")
-            temporary.write_text(
-                json.dumps({"recording_root": str(path)}, indent=2) + "\n",
-                encoding="utf-8",
-            )
-            temporary.replace(self._config_path)
-        except OSError as exc:
-            raise ValueError(f"could not save recording preference: {exc}") from exc
-
     def root_status(self) -> RecordingRootStatus:
         writable, free = self._storage_status(self.root)
         return RecordingRootStatus(
             root=str(self.root),
-            configured_root=str(self._configured_root),
-            saved_root=str(self._saved_root) if self._saved_root else None,
-            environment_root=str(self._environment_root) if self._environment_root else None,
-            source=self._root_source,
             writable=writable,
             free_bytes=free,
-            persisted=self._saved_root == self.root,
         )
 
-    async def set_root(self, path: str, *, persist: bool = True) -> RecordingRootStatus:
-        candidate = self._resolve_root(path, allow_relative=False)
-        async with self._lock:
-            active = [
-                session for session in self._sessions.values()
-                if session.state in (RecordingSessionState.RECORDING, RecordingSessionState.STOPPING)
-            ]
-            if active:
-                raise RuntimeError(f"stop recording session {active[0].id!r} before changing the save location")
-            self._prepare_root(candidate)
-            if persist:
-                self._write_saved_root(candidate)
-                self._saved_root = candidate
-            self.root = candidate
-            if candidate == self._environment_root:
-                self._root_source = "environment"
-            elif persist:
-                self._root_source = "saved"
-            else:
-                self._root_source = "session"
-            for session in self._sessions.values():
-                if session.started_at is None:
-                    session.dataset_path = str(self.root / session.dataset_name)
-            return self.root_status()
+    def library(self) -> RecordingLibraryResponse:
+        """Scan the fixed recording root for datasets, episodes and videos."""
+        datasets = []
+        if self.root.is_dir():
+            for dataset_dir in sorted(
+                (path for path in self.root.iterdir() if path.is_dir()),
+                key=lambda path: path.stat().st_mtime,
+                reverse=True,
+            ):
+                datasets.append(self._scan_dataset(dataset_dir))
+        return RecordingLibraryResponse(root=str(self.root), datasets=datasets)
 
-    def _browse_shortcuts(self) -> list[RecordingDirectoryEntry]:
-        entries: list[RecordingDirectoryEntry] = []
-        seen: set[str] = set()
-
-        def add(label: str, path: Path, *, must_exist: bool = True) -> None:
-            resolved = str(path)
-            if resolved not in seen and (path.is_dir() or not must_exist):
-                seen.add(resolved)
-                entries.append(RecordingDirectoryEntry(
-                    name=label, path=resolved, writable=os.access(path, os.W_OK),
-                ))
-
-        add("Home", Path.home())
-        add("Current save location", self.root, must_exist=False)
-        windows_drive = Path("/mnt/c")
-        users = windows_drive / "Users"
-        if users.is_dir():
-            for desktop in sorted(users.glob("*/Desktop"))[:4]:
-                add(f"Desktop ({desktop.parent.name})", desktop)
-        add("Windows C:", windows_drive)
-        add("Temporary (/tmp)", Path("/tmp"))
-        return entries
-
-    def browse(self, raw_path: str | None = None) -> RecordingDirectoryListing:
-        if raw_path is None or not raw_path.strip():
-            path = self.root
-        else:
-            path = Path(raw_path.strip()).expanduser()
-            if not path.is_absolute():
-                raise ValueError("browse path must be an absolute Linux/WSL path")
-            path = path.resolve()
-        exists = path.is_dir()
-        writable, free = self._storage_status(path)
-        entries: list[RecordingDirectoryEntry] = []
-        if exists:
-            try:
-                children = sorted(
-                    (child for child in path.iterdir() if child.is_dir() and not child.name.startswith(".")),
-                    key=lambda child: child.name.lower(),
-                )
-            except OSError as exc:
-                raise ValueError(f"could not list {path}: {exc}") from exc
-            entries = [
-                RecordingDirectoryEntry(
-                    name=child.name, path=str(child), writable=os.access(child, os.W_OK),
-                )
-                for child in children[:200]
-            ]
-        return RecordingDirectoryListing(
-            path=str(path),
-            parent=str(path.parent) if path != path.parent else None,
-            exists=exists,
-            writable=writable,
-            free_bytes=free,
-            entries=entries,
-            shortcuts=self._browse_shortcuts(),
-        )
-
-    def create_directory(self, raw_path: str, name: str) -> RecordingDirectoryListing:
-        parent = Path(raw_path.strip()).expanduser()
-        if not parent.is_absolute():
-            raise ValueError("parent path must be an absolute Linux/WSL path")
-        target = parent / name
+    def _scan_dataset(self, dataset_dir: Path) -> RecordingLibraryDataset:
+        info: dict = {}
         try:
-            target.mkdir(parents=False, exist_ok=True)
-        except OSError as exc:
-            raise ValueError(f"could not create folder: {exc}") from exc
-        return self.browse(str(target))
+            info = json.loads((dataset_dir / "meta" / "info.json").read_text())
+        except (OSError, ValueError):
+            pass
+        episode_meta = {
+            int(item["episode_index"]): item
+            for item in self._read_jsonl(dataset_dir / "meta" / "episodes.jsonl")
+            if isinstance(item.get("episode_index"), int)
+        }
+        tasks = [
+            str(item["task"]) for item in self._read_jsonl(dataset_dir / "meta" / "tasks.jsonl")
+            if item.get("task")
+        ]
+        episodes: dict[int, RecordingLibraryEpisode] = {}
+        size = sum(
+            file.stat().st_size for file in dataset_dir.rglob("*") if file.is_file()
+        )
+        for video in sorted(dataset_dir.glob("videos/*/observation.images.*/episode_*.mp4")):
+            try:
+                index = int(video.stem.removeprefix("episode_"))
+            except ValueError:
+                continue
+            video_size = video.stat().st_size
+            episode = episodes.setdefault(index, RecordingLibraryEpisode(
+                index=index,
+                name=video.stem,
+                length=(episode_meta.get(index) or {}).get("length"),
+                tasks=list((episode_meta.get(index) or {}).get("tasks") or []),
+                videos=[],
+            ))
+            episode.videos.append(RecordingLibraryVideo(
+                key=video.parent.name,
+                camera=video.parent.name.removeprefix("observation.images."),
+                url=f"/api/recording/library/video/{dataset_dir.name}/{video.parent.name}/{video.stem}",
+                size_bytes=video_size,
+            ))
+        for index, meta in episode_meta.items():
+            episodes.setdefault(index, RecordingLibraryEpisode(
+                index=index,
+                name=f"episode_{index:06d}",
+                length=meta.get("length"),
+                tasks=list(meta.get("tasks") or []),
+                videos=[],
+            ))
+        return RecordingLibraryDataset(
+            name=dataset_dir.name,
+            path=str(dataset_dir),
+            codebase_version=info.get("codebase_version"),
+            total_frames=int(info.get("total_frames", 0) or 0),
+            fps=info.get("fps"),
+            tasks=tasks,
+            size_bytes=size,
+            modified_at=datetime.fromtimestamp(dataset_dir.stat().st_mtime, timezone.utc),
+            episodes=[episodes[index] for index in sorted(episodes)],
+        )
+
+    def library_video_path(self, dataset: str, video_key: str, episode: str) -> Path:
+        """Resolve a library video file, rejecting anything outside the root."""
+        for value, label in ((dataset, "dataset"), (video_key, "video key"), (episode, "episode")):
+            if any(char in value for char in ("/", "\\")) or ".." in value:
+                raise ValueError(f"invalid {label} name")
+        if not video_key.startswith("observation.images."):
+            raise ValueError("invalid video key")
+        matches = sorted(
+            self.root.glob(f"{dataset}/videos/*/{video_key}/{episode}.mp4")
+        )
+        for candidate in matches:
+            resolved = candidate.resolve()
+            if resolved.is_file() and resolved.is_relative_to(self.root.resolve()):
+                return resolved
+        raise KeyError(f"no video {episode!r} for {video_key!r} in dataset {dataset!r}")
 
     async def devices(self) -> tuple[list[RecordingDevice], list]:
         cameras = (await self.manager.cameras.refresh_if_due()).cameras

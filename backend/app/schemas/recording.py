@@ -2,7 +2,6 @@
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -91,56 +90,43 @@ class RecordingDevicesResponse(BaseModel):
 
 
 class RecordingRootStatus(BaseModel):
+    """The fixed local dataset root — recordings always live here."""
+
     root: str
-    configured_root: str
-    saved_root: str | None = None
-    environment_root: str | None = None
-    source: Literal["default", "saved", "environment", "session"]
     writable: bool
     free_bytes: int | None = None
-    persisted: bool
 
 
-class RecordingRootUpdateRequest(BaseModel):
-    path: str = Field(min_length=1, max_length=500)
-    persist: bool = True
-
-    @field_validator("path")
-    @classmethod
-    def _safe_path(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not cleaned or "\x00" in cleaned:
-            raise ValueError("recording root must be a non-empty path")
-        return cleaned
+class RecordingLibraryVideo(BaseModel):
+    key: str
+    camera: str
+    url: str
+    size_bytes: int
 
 
-class RecordingDirectoryEntry(BaseModel):
+class RecordingLibraryEpisode(BaseModel):
+    index: int
+    name: str
+    length: int | None = None
+    tasks: list[str] = []
+    videos: list[RecordingLibraryVideo] = []
+
+
+class RecordingLibraryDataset(BaseModel):
     name: str
     path: str
-    writable: bool = True
+    codebase_version: str | None = None
+    total_frames: int = 0
+    fps: float | None = None
+    tasks: list[str] = []
+    size_bytes: int = 0
+    modified_at: datetime | None = None
+    episodes: list[RecordingLibraryEpisode] = []
 
 
-class RecordingDirectoryListing(BaseModel):
-    path: str
-    parent: str | None = None
-    exists: bool
-    writable: bool
-    free_bytes: int | None = None
-    entries: list[RecordingDirectoryEntry]
-    shortcuts: list[RecordingDirectoryEntry]
-
-
-class RecordingDirectoryCreateRequest(BaseModel):
-    path: str = Field(min_length=1, max_length=500)
-    name: str = Field(min_length=1, max_length=80)
-
-    @field_validator("name")
-    @classmethod
-    def _safe_folder_name(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not cleaned or cleaned in {".", ".."} or any(c in cleaned for c in ("/", "\\", "..", "\x00")):
-            raise ValueError("folder name cannot be empty or contain path separators")
-        return cleaned
+class RecordingLibraryResponse(BaseModel):
+    root: str
+    datasets: list[RecordingLibraryDataset]
 
 
 class RecordingSessionsResponse(BaseModel):

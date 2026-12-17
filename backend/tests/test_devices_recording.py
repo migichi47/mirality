@@ -232,100 +232,33 @@ def test_virtual_arm_camera_listing_follows_pose_source(sim_settings, tmp_path):
     assert by_id["virtual_arm"].state == "unavailable"
 
 
-def test_recording_root_status_update_and_saved_preference(tmp_path):
-    config_dir = tmp_path / "mirality-config"
-    settings = load_settings({
+def test_recording_root_is_fixed_and_not_editable(tmp_path):
+    ignored = load_settings({
         "MIRALITY_MODE": "simulation",
-        "MIRALITY_CONFIG_DIR": str(config_dir),
-        "MIRALITY_RECORDING_MIN_FREE_BYTES": "1",
+        "MIRALITY_RECORDING_ROOT": str(tmp_path / "elsewhere"),
+        "MIRALITY_CONFIG_DIR": str(tmp_path / "config"),
     })
-    cameras = make_cameras(settings, tmp_path)
-    with TestClient(create_app(settings, cameras=cameras)) as client:
+    assert ignored.recording_root == "data/recordings"
+
+    settings = load_settings({"MIRALITY_MODE": "simulation"})
+    with TestClient(create_app(settings)) as client:
         status = client.get("/api/recording/root")
         assert status.status_code == 200
-        assert status.json()["source"] == "default"
-
-        bad = client.post("/api/recording/root", json={"path": "relative/recordings"})
-        assert bad.status_code == 422
-
-        target = tmp_path / "chosen recordings"
-        updated = client.post("/api/recording/root", json={"path": str(target), "persist": True})
-        assert updated.status_code == 200, updated.text
-        body = updated.json()
-        assert body["root"] == str(target.resolve())
-        assert body["source"] == "saved"
-        assert body["persisted"] is True
+        body = status.json()
+        assert body["root"].endswith("data/recordings")
         assert body["writable"] is True
-        assert (config_dir / "recording.json").exists()
-        assert client.get("/api/recording/devices").json()["dataset_root"] == str(target.resolve())
-
-        created = client.post("/api/recording/sessions", json={
-            "name": "path check",
-            "task": "check",
-            "device_id": "openarm_mujoco",
-            "camera_ids": ["wrist_right"],
-            "dataset_name": "chosen_dataset",
-        })
-        assert created.status_code == 201, created.text
-        assert created.json()["dataset_path"] == str(target.resolve() / "chosen_dataset")
-
-    reloaded = load_settings({
-        "MIRALITY_MODE": "simulation",
-        "MIRALITY_CONFIG_DIR": str(config_dir),
-        "MIRALITY_RECORDING_MIN_FREE_BYTES": "1",
-    })
-    assert reloaded.recording_root == str(target.resolve())
-    assert reloaded.recording_root_source == "saved"
-
-    overridden = load_settings({
-        "MIRALITY_MODE": "simulation",
-        "MIRALITY_CONFIG_DIR": str(config_dir),
-        "MIRALITY_RECORDING_ROOT": str(tmp_path / "env-root"),
-    })
-    assert overridden.recording_root == str(tmp_path / "env-root")
-    assert overridden.recording_root_source == "environment"
-
-
-def test_recording_directory_browser_and_folder_creation(tmp_path):
-    config_dir = tmp_path / "mirality-config"
-    settings = load_settings({
-        "MIRALITY_MODE": "simulation",
-        "MIRALITY_CONFIG_DIR": str(config_dir),
-        "MIRALITY_RECORDING_MIN_FREE_BYTES": "1",
-    })
-    (tmp_path / "storage" / "existing").mkdir(parents=True)
-    (tmp_path / "storage" / "a-file.txt").write_text("not a folder")
-    with TestClient(create_app(settings)) as client:
-        listing = client.get("/api/recording/browse", params={"path": str(tmp_path / "storage")})
-        assert listing.status_code == 200, listing.text
-        body = listing.json()
-        assert body["exists"] is True
-        assert body["writable"] is True
-        assert body["parent"] == str(tmp_path.resolve())
-        assert [entry["name"] for entry in body["entries"]] == ["existing"]
-        assert {shortcut["name"] for shortcut in body["shortcuts"]} >= {"Home", "Current save location"}
-
-        created = client.post("/api/recording/browse", json={
-            "path": str(tmp_path / "storage"), "name": "new folder",
-        })
-        assert created.status_code == 200, created.text
-        assert created.json()["path"] == str(tmp_path / "storage" / "new folder")
-        assert (tmp_path / "storage" / "new folder").is_dir()
-
-        bad = client.post("/api/recording/browse", json={
-            "path": str(tmp_path / "storage"), "name": "../escape",
-        })
-        assert bad.status_code == 422
+        assert client.post("/api/recording/root", json={"path": "/tmp/x"}).status_code == 405
+        assert client.get("/api/recording/browse").status_code == 404
+        assert client.post("/api/recording/browse", json={}).status_code == 404
 
 
 def test_recording_session_writes_lerobot_v21_dataset(sim_settings, tmp_path):
     settings = load_settings({
         "MIRALITY_MODE": "simulation",
         "HARDWARE_CHECK_INTERVAL": "0.2",
-        "MIRALITY_RECORDING_ROOT": str(tmp_path / "recordings"),
         "MIRALITY_RECORDING_FPS": "20",
         "MIRALITY_RECORDING_MIN_FREE_BYTES": "1",
-    })
+    }).model_copy(update={"recording_root": str(tmp_path / "recordings")})
     cameras = make_cameras(settings, tmp_path)
     with TestClient(create_app(settings, cameras=cameras)) as client:
         # Let the first mock telemetry frame publish.
@@ -373,3 +306,21 @@ def test_recording_session_writes_lerobot_v21_dataset(sim_settings, tmp_path):
         history = client.get("/api/recording/history").json()["datasets"]
         assert history[0]["dataset_name"] == "mock_dataset"
         assert history[0]["total_episodes"] == 1
+
+        library = client.get("/api/recording/library").json()
+        assert library["root"] == str(tmp_path / "recordings")
+        entry = next(item for item in library["datasets"] if item["name"] == "mock_dataset")
+        assert entry["total_frames"] == stopped.json()["frames_written"]
+        assert entry["tasks"] == ["mock task"]
+        episode = entry["episodes"][0]
+        assert episode["name"] == "episode_000000"
+        assert episode["length"] == stopped.json()["frames_written"]
+        video = next(item for item in episode["videos"] if item["camera"] == "wrist_right")
+        assert video["size_bytes"] > 0
+        playback = client.get(video["url"])
+        assert playback.status_code == 200
+        assert playback.headers["content-type"].startswith("video/mp4")
+        traversal = client.get(
+            "/api/recording/library/video/mock_dataset/observation.images.wrist_right/..%2F..%2Fevil"
+        )
+        assert traversal.status_code in (404, 422)

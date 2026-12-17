@@ -44,3 +44,6 @@ next-env.d.ts
 /backend/.venv/
 __pycache__/
 .pytest_cache/
+
+# recorded LeRobot datasets (parquet + mp4) — local only, never committed
+/backend/data/
